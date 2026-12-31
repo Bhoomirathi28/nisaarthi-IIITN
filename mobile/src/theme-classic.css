@@ -1,0 +1,113 @@
+/* Classic look: plain, familiar app styling. Light by default, dark when the phone is in dark mode.
+   Chosen in Settings > Look; html[data-theme="classic"] is set by App.jsx. The NISAARTHI look
+   (styles.css) is untouched. Only colours, fonts and surfaces change here, never layout. */
+
+html[data-theme="classic"] {
+  --ink: #F4F6F8;        /* page */
+  --ink-2: #FFFFFF;      /* cards */
+  --ink-3: #E9EDF1;      /* inputs, tracks */
+  --line: #D5DBE2;
+  --paper: #1A2230;      /* main text */
+  --muted: #5B6878;
+  --sindoor: #D92D20;    /* SOS, warnings */
+  --haldi: #1F6FEB;      /* primary: blue */
+  --neem: #1A7F37;
+  --neel: #3B5BDB;
+  --clay: #B35C00;
+  --ash: #7D8794;
+  --on-primary: #FFFFFF;
+  --nav-bg: #FFFFFF;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+  --late: #C4320A;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-theme="classic"] {
+    --ink: #111418;
+    --ink-2: #1B1F25;
+    --ink-3: #272C34;
+    --line: #363C46;
+    --paper: #E8EBEF;
+    --muted: #9AA4B0;
+    --sindoor: #F04438;
+    --haldi: #4C8DFF;
+    --neem: #3FB950;
+    --neel: #7C93F0;
+    --clay: #E5913A;
+    --ash: #8B95A1;
+    --on-primary: #FFFFFF;
+    --nav-bg: #1B1F25;
+    --shadow: none;
+    --late: #FF8A75;
+    color-scheme: dark;
+  }
+}
+
+/* Plain system fonts everywhere (Indian scripts still use Noto) */
+html[data-theme="classic"] body,
+html[data-theme="classic"] h1, html[data-theme="classic"] h2, html[data-theme="classic"] h3,
+html[data-theme="classic"] .brand, html[data-theme="classic"] .screen-title, html[data-theme="classic"] .route-name {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali",
+    "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Gujarati",
+    "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Nastaliq Urdu", sans-serif;
+}
+html[data-theme="classic"] h1, html[data-theme="classic"] h2, html[data-theme="classic"] h3,
+html[data-theme="classic"] .screen-title, html[data-theme="classic"] .route-name { font-weight: 650; }
+html[data-theme="classic"] .brand { font-weight: 800; letter-spacing: 0.02em; font-size: 30px; color: var(--paper); }
+html[data-theme="classic"] .screen-title, html[data-theme="classic"] h3 { color: var(--paper); }
+html[data-theme="classic"] .sun-text, html[data-theme="classic"] .ring-num, html[data-theme="classic"] .sos-count {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 800;
+}
+
+/* No Madhubani pattern */
+html[data-theme="classic"] body::before,
+html[data-theme="classic"] .sos-overlay::before { display: none; }
+
+/* Surfaces: flat white (or dark grey) cards with a thin border */
+html[data-theme="classic"] .panel,
+html[data-theme="classic"] .segmented label,
+html[data-theme="classic"] .lang-chip {
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+html[data-theme="classic"] .panel { border-radius: 12px; }
+html[data-theme="classic"] .panel-framed { box-shadow: var(--shadow); border: 1px solid var(--line); border-radius: 12px; }
+html[data-theme="classic"] .banner { background: color-mix(in srgb, var(--sindoor) 10%, var(--ink-2)); }
+html[data-theme="classic"] .map { background: var(--ink-3); border: 1px solid var(--line); border-radius: 12px; }
+html[data-theme="classic"] .suggestions { background: var(--ink-2); border: 1px solid var(--line); }
+html[data-theme="classic"] .suggestion:hover, html[data-theme="classic"] .suggestion:focus-visible {
+  background: color-mix(in srgb, var(--haldi) 10%, transparent);
+}
+html[data-theme="classic"] .bottom-nav { background: var(--nav-bg); border-top: 1px solid var(--line); }
+html[data-theme="classic"] .sheet-backdrop { background: rgba(10, 14, 20, 0.5); }
+html[data-theme="classic"] .contact-entry,
+html[data-theme="classic"] .suggestions li + li .suggestion-special { border-color: var(--line); }
+
+/* Buttons and chips: white text on blue */
+html[data-theme="classic"] .btn-primary,
+html[data-theme="classic"] .segmented label.on,
+html[data-theme="classic"] .lang-chip.on { color: var(--on-primary); }
+html[data-theme="classic"] .btn { border-radius: 10px; }
+html[data-theme="classic"] .btn-ghost { border: 1px solid var(--line); background: var(--ink-2); }
+html[data-theme="classic"] .chip-btn.on.good { color: #fff; }
+html[data-theme="classic"] .pin-stop { color: #fff; }
+html[data-theme="classic"] .late, html[data-theme="classic"] .field-error,
+html[data-theme="classic"] .reason-weak::before { color: var(--late); }
+html[data-theme="classic"] .siren-btn { color: var(--sindoor); }
+
+/* SOS screen: solid red, no pattern */
+html[data-theme="classic"] .sos-overlay { background: #B42318; }
+html[data-theme="classic"] .btn-siren.on { color: #B42318; }
+
+/* Selected chips stay clearly selected */
+html[data-theme="classic"] .segmented label.on,
+html[data-theme="classic"] .lang-chip.on {
+  background: var(--haldi); border-color: var(--haldi); color: var(--on-primary); box-shadow: none;
+}
+/* White text and outline buttons on the red SOS screen */
+html[data-theme="classic"] .sos-overlay { color: #fff; }
+html[data-theme="classic"] .sos-overlay .btn-ghost { background: transparent; border: 2px solid rgba(255, 255, 255, 0.8); color: #fff; }
+html[data-theme="classic"] .sos-overlay .btn-text { color: #fff; }
+html[data-theme="classic"] .conn { background: var(--ink-3); }

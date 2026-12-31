@@ -411,6 +411,7 @@ html[dir="rtl"] input[inputmode="numeric"] { direction: ltr; text-align: left; }
 
 /* Connection status on the trip card (how an SOS would get out right now) */
 .conn { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.05); }
+.conn > .small { flex: 1; min-width: 0; }
 .conn-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .conn-good .conn-dot { background: var(--neem); }
 .conn-warn .conn-dot { background: #f5a524; }
