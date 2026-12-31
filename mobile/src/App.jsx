@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LangContext, translate } from "./i18n";
+import { LangContext, RTL_LANGS, loadLang, translate } from "./i18n";
 import { api, setApiBase } from "./api";
 import { getLocation, isOnline, load, onNetworkChange, onShake, save } from "./lib/native";
 import { timeToDate, toLocalIso } from "./lib/time";
@@ -12,6 +12,9 @@ import Help from "./screens/Help";
 import Contacts from "./screens/Contacts";
 import Settings from "./screens/Settings";
 import SignUp from "./screens/SignUp";
+import RiderEyes from "./screens/RiderEyes";
+import FeedbackSheet from "./components/FeedbackSheet";
+import { flush as flushOutbox } from "./lib/outbox";
 import { createSession, loadSession, syncSession } from "./lib/session";
 import { endTrip, onShakeEvents, shakeAvailable, startTrip, status as shakeStatus } from "./lib/shakeSos";
 
@@ -43,6 +46,8 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [shake, setShake] = useState({ available: shakeAvailable, running: false }); // native shake-for-SOS status
   const [nativeSos, setNativeSos] = useState(null); // SOS started by the native service: countdown or sent
+  const [feedbackPlan, setFeedbackPlan] = useState(null); // trip being rated after End trip or arrival
+  const [tripDone, setTripDone] = useState(false);         // this trip was ended or reached; ask for feedback once
 
   // Load everything saved on the phone
   useEffect(() => {
@@ -76,6 +81,11 @@ export default function App() {
     }
   }, [online]);
 
+  // Feedback and reports made offline go out once the account exists on the server and we're online
+  useEffect(() => {
+    if (online && session && !session.pending) flushOutbox();
+  }, [online, session?.pending]);
+
   // In-app shake detector. While the native trip service runs, it handles shakes instead (no double SOS).
   useEffect(() => {
     if (!ready || !settings.shake || shake.running) return;
@@ -89,7 +99,14 @@ export default function App() {
     trip: () => shakeStatus().then(setShake),
   }), []);
 
-  const t = useCallback((k, v) => translate(lang, k, v), [lang]);
+  // Newer languages load on demand; re-render once their strings arrive. Urdu reads right to left.
+  const [langLoaded, setLangLoaded] = useState(0);
+  useEffect(() => {
+    loadLang(lang).then(() => setLangLoaded((n) => n + 1));
+    document.documentElement.lang = lang;
+    document.documentElement.dir = RTL_LANGS.has(lang) ? "rtl" : "ltr";
+  }, [lang]);
+  const t = useCallback((k, v) => translate(lang, k, v), [lang, langLoaded]);
   const ctx = useMemo(() => ({ lang, t }), [lang, t]);
 
   const persist = (key, setter) => (value) => { setter(value); save(key, value); };
@@ -120,6 +137,12 @@ export default function App() {
     setShake(await startTrip({ contacts, settings: st, plan: p, t: (k, v) => translate(lang, k, v) }));
   };
   const stopProtection = async () => { await endTrip(); setShake(await shakeStatus()); };
+  // End of a trip (button or arrival): stop protection and ask how it went
+  const finishTrip = async (p = plan) => {
+    setTripDone(true);
+    await stopProtection();
+    if (p) setFeedbackPlan(p);
+  };
   const refreshShake = async () => setShake(await shakeStatus());
 
   // A settings change during a trip applies straight away
@@ -155,8 +178,8 @@ export default function App() {
       const withTrip = { ...res, trip: { ...tr, origin } };
       setPlan(withTrip);
       save("lastPlan", withTrip);
-      if (!quiet) startProtection(withTrip);  // a new search starts (or updates) shake protection
-      else if (shake.running && metresBetween(origin, tr.destination) < ARRIVED_M) stopProtection();  // arrived
+      if (!quiet) { setTripDone(false); startProtection(withTrip); }  // a new search starts (or updates) shake protection
+      else if (metresBetween(origin, tr.destination) < ARRIVED_M && !tripDone) finishTrip(withTrip);  // arrived
       return "ok";
     } catch {
       setPlanError((await isOnline()) ? "server_down" : "offline_banner");
@@ -164,7 +187,7 @@ export default function App() {
     } finally {
       setPlanning(false);
     }
-  }, [trip, shake.running, settings, contacts, lang]);
+  }, [trip, shake.running, settings, contacts, lang, tripDone]);
 
   if (!ready) return <div className="app" />;
 
@@ -190,7 +213,7 @@ export default function App() {
           {tab === "plan" && (routeView === "routes" && plan ? (
             <Routes plan={plan} error={planError} online={online} runPlan={runPlan}
               onEdit={() => { setPlanError(null); setRouteView("trip"); }}
-              shake={shake} shakeOn={settings.shake} onEndTrip={stopProtection} onRefreshShake={refreshShake}
+              shake={shake} shakeOn={settings.shake} onEndTrip={() => finishTrip()} onRefreshShake={refreshShake}
               onStartShake={() => startProtection(plan)} />
           ) : (
             <Plan trip={trip} setTrip={updateTrip} planning={planning} error={planError}
@@ -200,10 +223,12 @@ export default function App() {
           {tab === "contacts" && <Contacts contacts={contacts} setContacts={updateContacts} />}
           {tab === "settings" && (
             <Settings lang={lang} setLang={updateLang} settings={settings} setSettings={updateSettings}
-              onBack={() => setTab("home")} />
+              onBack={() => setTab("home")} onRiderEyes={() => setTab("rider")} />
           )}
+          {tab === "rider" && <RiderEyes online={online} onBack={() => setTab("settings")} />}
         </main>
         <BottomNav tab={tab} setTab={setTab} />
+        {feedbackPlan && <FeedbackSheet plan={feedbackPlan} onClose={() => setFeedbackPlan(null)} />}
         {nativeSos ? (
           <SosOverlay contacts={contacts} native={nativeSos} onClose={() => setNativeSos(null)} />
         ) : sos && (

@@ -5,6 +5,7 @@ import ScoreRing from "../components/ScoreRing";
 import ConfidenceChip from "../components/ConfidenceChip";
 import CoverageStrip from "../components/CoverageStrip";
 import SirenButton from "../components/SirenButton";
+import QuickReport from "../components/QuickReport";
 import { IconPhone, IconPin } from "../components/Icons";
 import { aged } from "../lib/labels";
 import { openUrl } from "../lib/native";
@@ -222,8 +223,12 @@ export default function Routes({ plan, error, online, runPlan, onEdit, shake, sh
       {shake?.available && shakeOn && (
         <ShakeCard shake={shake} onEndTrip={onEndTrip} onRefresh={onRefreshShake} onStart={onStartShake} />
       )}
+      {!(shake?.available && shakeOn && shake.running) && (
+        <div className="row-end"><button className="btn btn-ghost" onClick={onEndTrip}>{t("finish_trip")}</button></div>
+      )}
 
       <RouteMap routes={routes} selected={sel} origin={origin} stops={stops} destination={dest} />
+      <QuickReport />
 
       <ol className="route-cards">
         {routes.map((r, i) => {
@@ -248,6 +253,8 @@ export default function Routes({ plan, error, online, runPlan, onEdit, shake, sh
                 {cov?.score != null && <span>{t("covered_pct", { pct: Math.round(cov.value.covered_share * 100) })}</span>}
                 {unknown > 0 && <span className="unknown-hours">◌ {t("unknown_hours", { n: unknown })}</span>}
                 {r.factors.cctv?.score != null && <span>{t("cameras_at", { n: r.factors.cctv.value.count })}</span>}
+                {r.factors.street_light?.score != null && <span>{t("lit_pct", { n: r.factors.street_light.value.lighting })}</span>}
+                {r.factors.street_light?.value?.dark_reports > 0 && <span className="late">{t("dark_reports", { n: r.factors.street_light.value.dark_reports })}</span>}
               </p>
               {open && <RouteDetails r={r} label={label} t={t} />}
             </li>
