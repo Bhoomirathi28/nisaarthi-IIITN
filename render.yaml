@@ -1,0 +1,26 @@
+# Render blueprint: New + > Blueprint > pick this repo. Add the API keys in the Render dashboard.
+services:
+  - type: web
+    name: nisaarthi
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: CITY_NAME
+        value: Nagpur
+      - key: FORCE_MOCK
+        value: "0"
+      - key: GEOAPIFY_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: NEBIUS_API_KEY
+        sync: false
+      - key: NEBIUS_MODEL
+        sync: false
+      - key: TOMTOM_API_KEY
+        sync: false
+      - key: MAPILLARY_TOKEN
+        sync: false
+# Note: on the free plan the disk is wiped on every restart, so accounts, feedback and Rider Eyes
+# readings are lost then. For keeps, add a paid persistent disk mounted at /app/backend/data.

@@ -68,7 +68,9 @@ NISAARTHI evaluates whether a night-time journey is **feasible**, ranks routes b
 | **Booking links** | Direct links to Uber, Ola and Rapido. |
 | **SOS** | Shake-to-SOS during a trip (works with the app closed), automatic offline SMS with your location to all emergency contacts, loud siren. |
 | **Offline mode** | Last plan, help list and contacts saved on the phone; the server falls back to cache, then sample data. |
-| **Languages** | English, हिंदी, मराठी. |
+| **Languages** | 13 languages: English, हिंदी, मराठी, বাংলা, தமிழ், తెలుగు, ಕನ್ನಡ, മലയാളം, ગુજરાતી, ਪੰਜਾਬੀ, ଓଡ଼ିଆ, اردو (right to left), অসমীয়া. The newer ten load only when chosen. |
+| **Trip feedback** | After **End trip** or on arrival, the worker rates the trip, marks places that were really open or closed, and marks stretches that were dark or lit. During a trip, one tap reports "dark here" or "well lit here". Corrections feed back into everyone's scores (PROBABLE), and anything sent offline waits on the phone. |
+| **Rider Eyes** | Delivery riders mount the phone facing the road; every 30 seconds a frame is scored for street light and activity. Only the scores are stored, never the image. Night readings form a **street-light** factor in route scores. |
 | **Trust labels** | Every factor, place, weather reading and report carries KNOWN / PROBABLE / OUTDATED / UNKNOWN. |
 
 ---
@@ -195,6 +197,7 @@ The engine lives in `backend/app/engine/` and is fully rule-based, so every resu
 | Fewer turns | 0.10 | Turns per km |
 | Open transport points | 0.10 | Auto, taxi, bus and rail points whose listed hours say open |
 | CCTV cameras | 0.10 | Camera locations per km (cameras within 50 m count once) from Mapillary detections (PROBABLE) and OpenStreetMap `man_made=surveillance` |
+| Street light | 0.10 | Rider Eyes night readings and worker dark/lit reports within 60 m, averaged per 200 m stretch and blended with the darkest stretch. UNKNOWN until a quarter of the route has been seen at night. A fresh Rider Eyes reading (under 1 hour) is KNOWN; worker reports are PROBABLE |
 
 A factor with no data is marked UNKNOWN and left out, and the remaining weights are rescaled.
 
@@ -208,11 +211,17 @@ Coverage reflects the team's requirement to reward **coverage, not count**:
 - Unknown opening hours never count as open. Police stations and hospitals count as half cover (PROBABLE).
 - Example: a route with 5 shops spread evenly to the destination beats one with 10 shops clustered at the start.
 
-### 6.3 Feasibility and ranking
+### 6.3 Community corrections (`crowd.py`)
+
+- A worker's "closed" or "open" report about a place counts only within **2 hours** of the time of day it was made, so a shop shut at 2 AM can still be open at 9 PM.
+- More "closed" than "open" reports near that hour makes the place closed. Two or more "open" reports make a place with unknown hours count as probably open (half cover). Both are PROBABLE, never KNOWN.
+- Reports older than 30 days are ignored. Each account can send at most 60 reports a day.
+
+### 6.4 Feasibility and ranking
 
 Routes are ranked **safest feasible first**. A route that gets the user home by the deadline beats a safer route that makes them late. Each route carries its arrival time, minutes to spare and the reasons for its score. Opening hours are parsed from OpenStreetMap `opening_hours` by `hours.py`, so "open" is evaluated at the time the user will actually pass each place.
 
-### 6.4 Worker context
+### 6.5 Worker context
 
 The trip screen takes the worker's shift end time and the time they must reach home. Opening hours are evaluated against those times, not against the current clock.
 
@@ -316,6 +325,10 @@ Interactive docs at `http://localhost:8000/docs` (FastAPI Swagger UI). Authentic
 | `PUT` | `/users/me/contacts` | Replace emergency contacts |
 | `GET` | `/help/nearby?lat=&lon=` | Police, hospitals and pharmacies within 3 km with open status |
 | `GET` | `/street-check/trafficcam` | Street-check scores for the TrafficCAM clips |
+| `POST` | `/feedback` | After a trip: `{rating (1 to 5), mode, comment, reports[]}`. Each report is `{kind: place_closed \| place_open \| dark \| lit, lat, lon, place_id?}`. Needs sign-up |
+| `POST` | `/reports` | One quick report during a trip (same shape as one item of `reports`) |
+| `GET` | `/community/near?lat=&lon=&radius_km=` | Street-light map squares (about 150 m) from Rider Eyes readings and worker reports |
+| `POST` | `/rider-eyes/frame` | Multipart `image`, `lat`, `lon`, `captured_at`. Returns the lighting and activity scores; the image is scored in memory and never stored. Needs sign-up |
 | `POST` | `/street-check` | Score a single photo |
 
 ---
@@ -325,6 +338,7 @@ Interactive docs at `http://localhost:8000/docs` (FastAPI Swagger UI). Authentic
 | Store | Location | Contents |
 |---|---|---|
 | **User database** | `backend/data/nisaarthi.db` (SQLite, auto-created, not committed) | User accounts and emergency contacts. Only a hash of the session token is stored. |
+| **Community data** | Same SQLite file | Trip feedback, place and light reports, and Rider Eyes scores (light level, activity, verdict, location, time). No images. |
 | **Place cache** | Disk | Nearby places, 24 hours, per 3 km square |
 | **Incident cache** | Disk | Tavily results, 7 days |
 | **Mock data** | `backend/data/mock_data.json` | Sample Nagpur trip and places (not real). Regenerated by `make_mock_data.py`. |
@@ -342,7 +356,8 @@ Interactive docs at `http://localhost:8000/docs` (FastAPI Swagger UI). Authentic
 - **Input validation.** Indian mobile number format, 1 to 5 contacts, no self-contact.
 - **Location use.** Location is used for planning, re-planning and the SOS message. SOS messages go from the phone to the user's own contacts.
 - **Dataset hygiene.** TrafficCAM images are never committed (`backend/datasets/` is git-ignored). Each user downloads them with the script.
-- **Planned privacy rule for Rider Eyes:** only scores are stored, images are deleted and faces are never kept.
+- **Rider Eyes privacy:** frames are scored in memory and discarded; only the scores and location are stored, and faces are never kept. The table has no image column, and a test checks that.
+- **Community reports** carry no name or phone number in what is shared; each account is limited to 60 reports a day.
 
 ---
 
@@ -354,11 +369,13 @@ backend/
     main.py               FastAPI routes
     users.py              accounts and emergency contacts (SQLite)
     planner.py            live → cache → mock fallback, scoring, ranking
+    community.py          trip feedback, quick reports, Rider Eyes scores (SQLite)
     engine/
       scoring.py          reliability score, feasibility, reasons
       coverage.py         coverage-based scoring of open places
       hours.py            OpenStreetMap opening_hours parser ("open when you pass")
       confidence.py       KNOWN / PROBABLE / OUTDATED / UNKNOWN
+      crowd.py            community corrections and the street-light factor
       geo.py              geometry helpers
     services/             geoapify, overpass, weather, tavily, nebius, mockdata, cache
     vision/
@@ -370,18 +387,20 @@ backend/
   data/
     mock_data.json        sample trip and places (not real)
     make_mock_data.py     regenerates the sample data
-  tests/test_engine.py
+  tests/                engine, routes page, users, street check, community, coverage, trips, key checks
 mobile/
   src/
-    screens/              SignUp, Home, Plan, Help, Contacts, Settings
+    screens/              SignUp, Home, Plan, Routes, Help, Contacts, Settings, RiderEyes
     components/           SOS sun button, score ring, spacing strip, map, confidence chip
     lib/                  native plugins, SOS (SMS, siren), time, labels
-    i18n.js               English, Hindi, Marathi
+    i18n.js               English, Hindi, Marathi, and the language list
+    locales/              Bengali, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi, Odia, Urdu, Assamese
   public/madhubani-tile.svg
   android/                native Android project (Kotlin shake service)
   capacitor.config.json
 docs/
-CLAUDE.md                 working notes for AI-assisted development
+Dockerfile                one container: backend + web build of the app
+render.yaml               one-click deploy on Render
 README.md
 ```
 
@@ -418,7 +437,21 @@ npm run dev
 
 Open the URL Vite prints and use your browser's mobile device view.
 
-### 15.4 Android
+### 15.4 Web deployment (Docker)
+
+The backend can also serve the built app, so one server runs everything.
+
+```bash
+docker build -t nisaarthi .
+docker run -p 8000:8000 --env-file backend/.env -v nisaarthi-data:/app/backend/data nisaarthi
+# App: http://localhost:8000   API docs: http://localhost:8000/docs
+```
+
+**Render:** push the repo, then in Render choose **New + → Blueprint** and pick this repo (`render.yaml`). Add the API keys in the dashboard. On the free plan the disk is wiped on restart, so accounts and feedback don't survive; add a persistent disk at `/app/backend/data` to keep them.
+
+The browser build uses the camera (Rider Eyes) and location, which browsers allow only over **HTTPS** (Render provides it).
+
+### 15.5 Android
 
 `mobile/android` is committed, including the native shake-for-SOS code.
 
@@ -477,7 +510,7 @@ cd mobile/android
 ./gradlew testDebugUnitTest
 ```
 
-- `tests/test_engine.py` covers the scoring engine.
+- 63 backend tests: scoring engine, coverage, routes page, trips, users, key checks, street check, and community feedback and Rider Eyes (`tests/test_community.py`).
 - `ShakeDetectorTest.kt` covers shake detection and the SOS SMS text.
 - Real-phone testing is needed for the shake service on different Android brands.
 
@@ -515,9 +548,11 @@ Design rules: one clear job per page; confidence labels combine colour, symbol a
 
 ## 20. Roadmap
 
-- **Feedback loop:** post-trip ratings and corrections ("shop was closed", "stretch was dark") that adjust place data and scoring weights.
-- **Rider Eyes:** delivery riders' phones act as moving CCTV, sending frames through the street check to build a live lighting and activity map used in safety scores.
-- **12 regional languages:** Hindi, Marathi, Bengali, Tamil, Telugu, Kannada, Malayalam, Gujarati, Punjabi, Odia, Urdu and Assamese, with bundled Noto fonts, plus the full hand-drawn Madhubani redesign.
+- **Done:** post-trip feedback loop, Rider Eyes (basic), 13 languages with bundled Noto fonts, web deployment.
+- **Translation review:** the 10 newer languages cover about 150 everyday strings each; native speakers should review them and translate the remaining detail text (it shows in English for now).
+- **Rider Eyes next steps:** a person and vehicle detector for the activity score, background capture in the native Android app, and a street-light layer on the map.
+- **Feedback trust:** weigh reports by how often a worker's reports agree with others, to resist false reports.
+- **Full hand-drawn Madhubani redesign.**
 - **Peer-to-peer support:** the concept is still to be defined by the team.
 - **Real-phone validation** of the Android safety layer across device brands.
 
