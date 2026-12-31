@@ -4,6 +4,7 @@ const DEFAULT_URL = ENV_URL === "same-origin" ? "" : (ENV_URL || "http://10.0.2.
 let base = DEFAULT_URL;
 let token = null;
 export const setToken = (t) => { token = t; };
+export const getToken = () => token;
 
 export const setApiBase = (url) => {
   base = (url || DEFAULT_URL).replace(/\/+$/, "");
@@ -47,6 +48,11 @@ export const api = {
   help: (lat, lon) => request(`/help/nearby?lat=${lat}&lon=${lon}`, {}, 30000),
   feedback: (body) => request("/feedback", { method: "POST", body: JSON.stringify(body) }, 15000),
   report: (body) => request("/reports", { method: "POST", body: JSON.stringify(body) }, 10000),
+  // Trips on the server: check-ins, the dead-man switch, SOS over the internet
+  tripStart: (body) => request("/trips", { method: "POST", body: JSON.stringify(body) }, 10000),
+  tripCheckins: (id, points) => request(`/trips/${id}/checkins`, { method: "POST", body: JSON.stringify({ points }) }, 15000),
+  tripEnd: (id) => request(`/trips/${id}/end`, { method: "POST" }, 10000),
+  sos: (body) => request("/sos", { method: "POST", body: JSON.stringify(body) }, 12000),
   communityNear: (lat, lon) => request(`/community/near?lat=${lat}&lon=${lon}`, {}, 10000),
   // Rider Eyes: one camera frame as multipart form data (the server keeps only the scores)
   riderFrame: async (blob, { lat, lon, capturedAt }) => {

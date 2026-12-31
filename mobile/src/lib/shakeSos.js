@@ -3,6 +3,7 @@
 // or by the service itself an hour after the reach-by time. In the browser it does nothing,
 // and the in-app shake detector (lib/native.js) is used instead.
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { getApiBase, getToken } from "../api";
 
 const ShakeSos = registerPlugin("ShakeSos");
 export const shakeAvailable = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
@@ -28,8 +29,12 @@ export async function askPermissions() {
   }
 }
 
-/** Start (or update) protection for this trip. t: translate function, for texts in the user's language. */
-export async function startTrip({ contacts, settings, plan, t }) {
+/**
+ * Start (or update) protection for this trip. t: translate function, for texts in the user's language.
+ * serverTrip: the trip on the server, if any. The service then checks in every 2 minutes with the app
+ * closed (so a silent phone alerts the contacts) and sends an SOS over the internet as well as by SMS.
+ */
+export async function startTrip({ contacts, settings, plan, t, serverTrip }) {
   if (!shakeAvailable) return { available: false, running: false };
   const deadline = plan?.deadline ? new Date(plan.deadline).getTime() : null;
   const departure = plan?.departure ? new Date(plan.departure).getTime() : Date.now();
@@ -41,12 +46,17 @@ export async function startTrip({ contacts, settings, plan, t }) {
       message: t("sms_body"),          // {lat} and {lon} are filled in on the phone
       noLocationMessage: t("sms_no_loc"),
       sensitivity: settings.sensitivity || "normal",
+      shake: settings.shake !== false,
+      // Server address and account, for an SOS over the internet (no SIM needed)
+      api: getToken() && getApiBase() ? { url: getApiBase(), token: getToken() } : null,
+      // The server trip, for check-ins every 2 minutes with the app closed
+      server: serverTrip ? { tripId: serverTrip.id, checkinEverySec: serverTrip.checkin_every_s || 120 } : null,
       sirenAuto: settings.sirenAuto !== false,
       countdown: 5,
       endAt,
       texts: {
         runningTitle: t("shake_on_title"),
-        runningText: t("shake_on_text"),
+        runningText: settings.shake !== false ? t("shake_on_text") : t("watch_on_text"),
         endTrip: t("end_trip"),
         countdown: t("sos_countdown_n"),
         cancel: t("cancel"),

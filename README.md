@@ -281,6 +281,27 @@ The native Android code lives in `mobile/android/app/src/main/java/in/nisaarthi/
 
 Outside a trip, or in the browser, the SOS button opens the SMS app with the message pre-filled, and one tap sends it.
 
+### 9.1 SOS without a SIM (server trips and the dead-man switch)
+
+The phone's own SMS fails if the SIM is pulled out, broken, missing or has no signal, and nothing at all happens if the phone is switched off or smashed. So the server watches every trip too (`backend/app/trips.py`, `backend/app/alerts.py`):
+
+| Part | Detail |
+|---|---|
+| **Server trip** | **Search routes** starts a trip on the server (destination, reach-by time). Emergency contacts are copied from the account. A new search replaces it; **Finish trip** or arrival ends it. |
+| **Check-ins** | Every 2 minutes the phone sends its location, battery and SIM state over Wi-Fi or mobile data. On Android the shake service sends them with the app closed (it now also runs during a trip with shake turned off); in the browser they run while the app is open. Points taken offline are queued and sent later with their own times. |
+| **Dead-man switch** | A watchdog runs every minute (`WATCHDOG_SECONDS`). If an Android trip goes **silent for 10 minutes**, or any trip is **15 minutes past its reach-by time** without arriving, every contact gets an SMS from the server with the last known location. Each alert goes out once; if the phone comes back, contacts are told and the watch re-arms. Browser trips get only the late alert (a closed tab is not a missing worker). |
+| **SIM-removal alert** | During a trip the Android service watches the SIM card (system broadcast plus a check every 10 seconds). If a SIM that was working is taken out and stays out for 20 seconds, the phone checks in at once over Wi-Fi or mobile data and the server texts every contact; check-ins then come every 30 seconds and the silent-phone alert drops to 4 minutes. A phone that started the trip with no SIM never triggers it. |
+| **SOS over the internet** | Every SOS (button, or shake on Android) is also sent to `POST /sos`, retried every 15 seconds for 5 minutes. The server texts every contact a live-location link, so an SOS gets out from a phone with no SIM, only Wi-Fi. A repeat within 2 minutes is ignored, so the app and the service can both send it. |
+| **Live location page** | Alerts link to `/t/<code>`: a private page (long random code, no index, no contacts' numbers) with the last location, time, battery, reach-by time, a 2-hour trail, Call 112 and Directions. Refreshes every 30 seconds. A trip that ended well shows no location; the link stops working 24 hours after the trip. |
+| **Connection status** | The trip card shows how an SOS would get out right now: SIM and internet, SMS only, internet only (no SIM) or neither (with a Call 112 button). On Android the SIM and network are checked every 20 seconds. The SOS screen notes that emergency calls work without a SIM. |
+| **Late warning** | Past the reach-by time, the trip card says when the late alert will go out, with an **I'm safe** button that ends the trip first. |
+| **Contacts told once** | A contact gets one SMS the first time they are added, so a later alert is not a surprise. |
+| **"I'm safe"** | Ending a trip after an alert texts the contacts that the worker is safe (or reached home). |
+| **SMS provider** | `SMS_PROVIDER=log` (default: messages are only logged in the `alerts` table), `fast2sms` (Quick SMS route `q` needs no DLT registration; route `dlt` uses an approved template) or `twilio`. Every attempt is recorded in the `alerts` table. |
+| **Privacy** | Check-ins are deleted 7 days after a trip ends. |
+
+Limits: check-ins and the internet SOS need Wi-Fi or mobile data. If the phone is off or destroyed, only the dead-man switch can act, 10 minutes after the last check-in. The server must stay awake for the watchdog to run (a sleeping free Render instance will not send alerts on time).
+
 ---
 
 ## 10. Street check (computer vision)
@@ -330,6 +351,12 @@ Interactive docs at `http://localhost:8000/docs` (FastAPI Swagger UI). Authentic
 | `GET` | `/community/near?lat=&lon=&radius_km=` | Street-light map squares (about 150 m) from Rider Eyes readings and worker reports |
 | `POST` | `/rider-eyes/frame` | Multipart `image`, `lat`, `lon`, `captured_at`. Returns the lighting and activity scores; the image is scored in memory and never stored. Needs sign-up |
 | `POST` | `/street-check` | Score a single photo |
+| `POST` | `/trips` | Start a server trip: `{destination?, destination_name?, reach_by?, background}` returns `{id, link, checkin_every_s, silence_minutes, ...}`. Needs sign-up |
+| `GET` | `/trips/active` | The account's running trip, or `null` |
+| `POST` | `/trips/{id}/checkins` | Heartbeat: `{points: [{lat, lon, at?, accuracy?, battery?, sim?, net?}], background, sim?}`. `sim` going from `ready` to `absent` alerts the contacts. An empty list still counts. Returns `{status, arrived}` |
+| `POST` | `/trips/{id}/end` | Finish trip / I'm safe |
+| `POST` | `/sos` | SOS over the internet: `{trip_id?, lat?, lon?, accuracy?, at?, battery?, source, sms_sent?}`. The server texts every contact a live-location link |
+| `GET` | `/t/{code}` | The contacts' live-location page (and `/t/{code}/data` as JSON) |
 
 ---
 
@@ -370,6 +397,9 @@ backend/
     users.py              accounts and emergency contacts (SQLite)
     planner.py            live → cache → mock fallback, scoring, ranking
     community.py          trip feedback, quick reports, Rider Eyes scores (SQLite)
+    trips.py              server trips, check-ins, dead-man switch, SOS over the internet
+    alerts.py             SMS to contacts from the server (log, Fast2SMS, Twilio)
+    templates/trip_page.html  contacts' live-location page (/t/<code>)
     engine/
       scoring.py          reliability score, feasibility, reasons
       coverage.py         coverage-based scoring of open places
@@ -493,6 +523,11 @@ Copy `backend/.env.example` to `backend/.env` and `mobile/.env.example` to `mobi
 | `SEARCH_RADIUS_KM` | `backend/.env` | Search radius (about 40 km by default; covers Hingna, Kamptee, Butibori MIDC) |
 | `FORCE_MOCK` | `backend/.env` | Set to `1` to run entirely on sample data |
 | `VITE_API_URL` | `mobile/.env` | Backend address for the browser build |
+| `SMS_PROVIDER` | `backend/.env` | `log` (default), `fast2sms` or `twilio`: who sends alert SMS from the server |
+| `FAST2SMS_API_KEY`, `FAST2SMS_ROUTE` | `backend/.env` | Fast2SMS key; route `q` (Quick SMS, no DLT) or `dlt` (with `FAST2SMS_SENDER_ID`, `FAST2SMS_TEMPLATE_ID`) |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` | `backend/.env` | Twilio instead of Fast2SMS |
+| `PUBLIC_URL` | `backend/.env` | Public server address used in the live-location link in alerts. Required in a deployment |
+| `WATCHDOG_SECONDS` | `backend/.env` | How often the dead-man switch runs (default 60, `0` turns it off) |
 
 The exact names of the provider-key variables are listed in `backend/.env.example`.
 
@@ -510,7 +545,7 @@ cd mobile/android
 ./gradlew testDebugUnitTest
 ```
 
-- 63 backend tests: scoring engine, coverage, routes page, trips, users, key checks, street check, and community feedback and Rider Eyes (`tests/test_community.py`).
+- 90 backend tests: scoring engine, coverage, routes page, trips, users, key checks, street check, community feedback and Rider Eyes (`tests/test_community.py`), and server trips, the dead-man switch, SOS over the internet, the SIM-removal alert and the live-location page (`tests/test_trips.py`).
 - `ShakeDetectorTest.kt` covers shake detection and the SOS SMS text.
 - Real-phone testing is needed for the shake service on different Android brands.
 

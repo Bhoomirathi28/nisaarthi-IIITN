@@ -342,6 +342,11 @@ input:focus { border-color: var(--haldi); outline: none; }
 /* Shake-for-SOS card on the routes page (Phase 4) */
 .shake-card { border-left: 3px solid var(--neem); }
 .shake-card.off { border-left-color: var(--ash); }
+.net-card { border-left: 3px solid var(--neem); }
+.net-card.off { border-left-color: var(--ash); }
+.net-list { margin: 6px 0 10px; padding-inline-start: 18px; }
+.net-list li { margin: 3px 0; }
+.sos-net { font-size: 14px; opacity: .9; margin: 4px 0 0; }
 .shake-title { margin: 0; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .shake-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--neem); box-shadow: 0 0 0 3px rgba(111, 174, 123, 0.25); }
 .shake-fixes { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
@@ -403,3 +408,14 @@ html[lang="ur"] h1, html[lang="ur"] h2, html[lang="ur"] h3, html[lang="ur"] .scr
 /* Phone numbers always read left to right, even in Urdu */
 html[dir="rtl"] .phone-input, html[dir="rtl"] input[type="tel"], html[dir="rtl"] input[inputmode="tel"],
 html[dir="rtl"] input[inputmode="numeric"] { direction: ltr; text-align: left; }
+
+/* Connection status on the trip card (how an SOS would get out right now) */
+.conn { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.05); }
+.conn-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.conn-good .conn-dot { background: var(--neem); }
+.conn-warn .conn-dot { background: #f5a524; }
+.conn-bad { background: rgba(229,72,77,.15); }
+.conn-bad .conn-dot { background: #e5484d; }
+.conn .btn { margin-inline-start: auto; padding: 6px 14px; }
+.late-warn { margin: 8px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid #f5a524; background: rgba(245,165,36,.12); display: grid; gap: 8px; }
+.sos-hint { font-size: 13px; opacity: .85; margin: -4px 0 4px; text-align: center; }

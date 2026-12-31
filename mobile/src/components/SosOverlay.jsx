@@ -3,6 +3,16 @@ import { useT } from "../i18n";
 import { getLocation } from "../lib/native";
 import { call, sendSosSms, startSiren, stopSiren } from "../lib/sos";
 import { cancelSos, stopNativeSiren } from "../lib/shakeSos";
+import { sendSosOnline } from "../lib/serverTrip";
+
+// How the SOS is going over the internet (works with no SIM): sending, sent, retrying, failed
+function NetStatus({ state, sent }) {
+  const { t } = useT();
+  if (!state) return null;
+  const text = state === "sent" ? (sent > 0 ? t("sos_net_sent", { n: sent }) : t("sos_net_done"))
+    : t(`sos_net_${state}`);
+  return <p className="sos-net" role="status">{text}</p>;
+}
 
 // SOS started by the native shake service (Phase 4): the phone itself counts down, sends the SMS
 // and plays the siren, even with the app closed. This screen mirrors it and controls it.
@@ -28,8 +38,10 @@ function NativeSos({ contacts, native, onClose }) {
       </p>
       {loc ? <p className="sos-loc">{loc.lat.toFixed(5)}, {loc.lon.toFixed(5)}</p>
            : native.sent != null && <p className="sos-msg">{t("sms_no_loc")}</p>}
+      <NetStatus state={native.internet} sent={native.internetSent} />
       <div className="sos-actions">
         <button className="btn btn-sos btn-big" onClick={() => call("112")}>{t("call112")}</button>
+        <p className="sos-hint">{t("call112_no_sim")}</p>
         {native.sent === 0 && contacts.length > 0 && (
           // Automatic sending failed (no SMS permission or no signal): open the SMS app instead
           <button className="btn btn-primary btn-big" onClick={() => sendSosSms(contacts, body())}>{t("send_sms")}</button>
@@ -56,6 +68,7 @@ function WebSos({ contacts, sirenAuto, onClose }) {
   const [fired, setFired] = useState(false);
   const [loc, setLoc] = useState(null);
   const [siren, setSiren] = useState(false);
+  const [net, setNet] = useState(null);
   const locRef = useRef(null);
 
   useEffect(() => {
@@ -75,10 +88,14 @@ function WebSos({ contacts, sirenAuto, onClose }) {
     return l ? t("sms_body", { lat: l.lat.toFixed(6), lon: l.lon.toFixed(6) }) : t("sms_no_loc");
   };
 
-  function fire() {
+  async function fire() {
     setFired(true);
     if (sirenAuto) { startSiren(); setSiren(true); }
     if (contacts.length) sendSosSms(contacts, body());
+    // Also over the internet: the server texts the contacts even if this phone has no SIM or no signal
+    const l = locRef.current || (await getLocation());
+    sendSosOnline({ lat: l?.lat, lon: l?.lon, source: "button" },
+      (state, res) => setNet({ state, sent: res?.deduped ? 0 : res?.sent }));
   }
 
   const toggleSiren = () => {
@@ -99,8 +116,10 @@ function WebSos({ contacts, sirenAuto, onClose }) {
           <h2 className="sos-title">{t("sos_sent_title")}</h2>
           {loc && <p className="sos-loc">{loc.lat.toFixed(5)}, {loc.lon.toFixed(5)}</p>}
           {!contacts.length && <p className="sos-msg">{t("no_contacts_sos")}</p>}
+          <NetStatus state={net?.state} sent={net?.sent} />
           <div className="sos-actions">
             <button className="btn btn-sos btn-big" onClick={() => call("112")}>{t("call112")}</button>
+        <p className="sos-hint">{t("call112_no_sim")}</p>
             {contacts.length > 0 && (
               <button className="btn btn-primary btn-big" onClick={() => sendSosSms(contacts, body())}>
                 {t("send_sms")}

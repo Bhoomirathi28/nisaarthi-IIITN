@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LangContext, RTL_LANGS, loadLang, translate } from "./i18n";
 import { api, setApiBase } from "./api";
 import { getLocation, isOnline, load, onNetworkChange, onShake, save } from "./lib/native";
@@ -17,6 +17,7 @@ import FeedbackSheet from "./components/FeedbackSheet";
 import { flush as flushOutbox } from "./lib/outbox";
 import { createSession, loadSession, syncSession } from "./lib/session";
 import { endTrip, onShakeEvents, shakeAvailable, startTrip, status as shakeStatus } from "./lib/shakeSos";
+import { endServerTrip, loadServerTrip, startCheckins, startServerTrip, stopCheckins } from "./lib/serverTrip";
 
 const DEFAULT_SETTINGS = { server: "", shake: true, sirenAuto: true, sensitivity: "normal" };
 const ARRIVED_M = 150; // shake protection ends when a re-plan finds the worker this close to home
@@ -48,6 +49,7 @@ export default function App() {
   const [nativeSos, setNativeSos] = useState(null); // SOS started by the native service: countdown or sent
   const [feedbackPlan, setFeedbackPlan] = useState(null); // trip being rated after End trip or arrival
   const [tripDone, setTripDone] = useState(false);         // this trip was ended or reached; ask for feedback once
+  const [serverTrip, setServerTrip] = useState(null);      // the trip the server watches (check-ins, alerts)
 
   // Load everything saved on the phone
   useEffect(() => {
@@ -63,6 +65,7 @@ export default function App() {
       setApiBase(s.server);
       setOnline(await isOnline());
       setSession(sess);
+      setServerTrip(await loadServerTrip());
       if (sess) setTab("plan");
       setReady(true);
       if (sess) setSession(await syncSession(sess, c));
@@ -94,9 +97,13 @@ export default function App() {
 
   // Events from the native shake service
   useEffect(() => onShakeEvents({
-    sos: (e) => setNativeSos((prev) => (e.state === "cancelled" ? null : { ...prev, ...e })),
+    // Internet-status events ({internet}) only update an SOS screen that is already showing
+    sos: (e) => setNativeSos((prev) => (e.state === "cancelled" ? null : !prev && !e.state ? prev : { ...prev, ...e })),
     siren: (e) => setNativeSos((prev) => (prev ? { ...prev, siren: e.playing } : prev)),
-    trip: () => shakeStatus().then(setShake),
+    trip: (e) => {
+      shakeStatus().then(setShake);
+      if (e?.reason === "arrived") finishRef.current?.();  // the server saw the worker reach home
+    },
   }), []);
 
   // Newer languages load on demand; re-render once their strings arrive. Urdu reads right to left.
@@ -132,24 +139,36 @@ export default function App() {
   const updateSettings = (s) => { setSettings(s); save("settings", s); setApiBase(s.server); };
 
   // Shake protection runs only during a trip: from Search routes until End trip, arrival, or the service's time limit
-  const startProtection = async (p, st = settings) => {
-    if (!shakeAvailable || !st.shake) return;
-    setShake(await startTrip({ contacts, settings: st, plan: p, t: (k, v) => translate(lang, k, v) }));
+  // On Android the service also runs with shake turned off, to check in for the server trip.
+  const startProtection = async (p, st = settings, srv = serverTrip) => {
+    if (!shakeAvailable) return;
+    if (!st.shake && !srv) { await stopProtection(); return; }
+    setShake(await startTrip({ contacts, settings: st, plan: p, serverTrip: srv, t: (k, v) => translate(lang, k, v) }));
   };
   const stopProtection = async () => { await endTrip(); setShake(await shakeStatus()); };
-  // End of a trip (button or arrival): stop protection and ask how it went
+  // End of a trip (button or arrival): stop protection, tell the server, and ask how it went
   const finishTrip = async (p = plan) => {
     setTripDone(true);
     await stopProtection();
+    await endServerTrip();
+    setServerTrip(null);
     if (p) setFeedbackPlan(p);
   };
+  const finishRef = useRef(null);
+  finishRef.current = finishTrip;
+
+  // Check-ins from the app while it is open, unless the Android service is doing them in the background
+  useEffect(() => {
+    if (!serverTrip || shake.running) return;
+    startCheckins(() => finishRef.current?.());
+    return stopCheckins;
+  }, [serverTrip?.id, shake.running]);
   const refreshShake = async () => setShake(await shakeStatus());
 
   // A settings change during a trip applies straight away
   useEffect(() => {
     if (!shake.running) return;
-    if (!settings.shake) stopProtection();
-    else startProtection(plan, settings);
+    startProtection(plan, settings);
   }, [settings.shake, settings.sensitivity, settings.sirenAuto]);
 
   // Build and send a plan request. Used for the first plan and every 2-minute re-plan.
@@ -178,7 +197,12 @@ export default function App() {
       const withTrip = { ...res, trip: { ...tr, origin } };
       setPlan(withTrip);
       save("lastPlan", withTrip);
-      if (!quiet) { setTripDone(false); startProtection(withTrip); }  // a new search starts (or updates) shake protection
+      if (!quiet) {  // a new search starts (or updates) the server trip and shake protection
+        setTripDone(false);
+        const srv = await startServerTrip(withTrip);
+        setServerTrip(srv);
+        startProtection(withTrip, settings, srv);
+      }
       else if (metresBetween(origin, tr.destination) < ARRIVED_M && !tripDone) finishTrip(withTrip);  // arrived
       return "ok";
     } catch {
@@ -187,7 +211,7 @@ export default function App() {
     } finally {
       setPlanning(false);
     }
-  }, [trip, shake.running, settings, contacts, lang, tripDone]);
+  }, [trip, shake.running, settings, contacts, lang, tripDone, serverTrip]);
 
   if (!ready) return <div className="app" />;
 
@@ -214,6 +238,7 @@ export default function App() {
             <Routes plan={plan} error={planError} online={online} runPlan={runPlan}
               onEdit={() => { setPlanError(null); setRouteView("trip"); }}
               shake={shake} shakeOn={settings.shake} onEndTrip={() => finishTrip()} onRefreshShake={refreshShake}
+              serverTrip={serverTrip}
               onStartShake={() => startProtection(plan)} />
           ) : (
             <Plan trip={trip} setTrip={updateTrip} planning={planning} error={planError}
