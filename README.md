@@ -562,6 +562,12 @@ cd mobile/android
 
 ## 18. Design system
 
+Two looks, switched in **Settings > Look**:
+
+- **NISAARTHI** (default): night indigo with faded Madhubani line work, Yatra One headings and the Madhubani sun SOS button (`styles.css`).
+- **Classic**: plain system fonts, flat cards, blue buttons and a simple red SOS button. It follows the phone's light or dark mode, and the map is shown in normal colours in light mode (`theme-classic.css`, set by `html[data-theme="classic"]`).
+
+
 Night-indigo base, because the app is opened at 2 AM. An original Madhubani-style line print (fish, lotus, sun, leaf, dot rows) sits behind everything at about 7% opacity. All text sits on near-opaque panels, so the print never affects readability.
 
 | Token | Use |
