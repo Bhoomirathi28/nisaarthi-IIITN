@@ -1,0 +1,10 @@
+**/node_modules
+mobile/dist
+mobile/android
+backend/.env
+backend/data/nisaarthi.db
+backend/data/cache.json
+backend/datasets
+**/__pycache__
+.git
+docs

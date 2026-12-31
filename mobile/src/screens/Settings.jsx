@@ -3,7 +3,7 @@ import { LANGS, useT } from "../i18n";
 import { defaultApiBase } from "../api";
 import { IconBack } from "../components/Icons";
 
-export default function Settings({ lang, setLang, settings, setSettings, onBack }) {
+export default function Settings({ lang, setLang, settings, setSettings, onBack, onRiderEyes }) {
   const { t } = useT();
   const [server, setServer] = useState(settings.server);
   const [saved, setSaved] = useState(false);
@@ -49,6 +49,12 @@ export default function Settings({ lang, setLang, settings, setSettings, onBack 
           <input type="checkbox" checked={settings.sirenAuto}
             onChange={(e) => setSettings({ ...settings, sirenAuto: e.target.checked })} />
         </label>
+      </div>
+
+      <div className="panel">
+        <h3>{t("re_title")}</h3>
+        <p className="muted small">{t("re_settings_sub")}</p>
+        <button className="btn btn-ghost" onClick={onRiderEyes}>{t("re_open")}</button>
       </div>
 
       <div className="panel form">

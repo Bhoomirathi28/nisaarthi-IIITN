@@ -28,7 +28,7 @@ body {
   margin: 0;
   background: var(--ink);
   color: var(--paper);
-  font-family: "Mukta", "Noto Sans Devanagari", system-ui, sans-serif;
+  font-family: "Mukta", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Nastaliq Urdu", system-ui, sans-serif;
   font-size: 17px;
   line-height: 1.5;
   -webkit-tap-highlight-color: transparent;
@@ -52,7 +52,7 @@ body::before {
   padding: 16px 16px calc(var(--nav-h) + 28px + env(safe-area-inset-bottom, 0px));
 }
 
-h1, h2, h3, .brand, .screen-title { font-family: "Yatra One", "Mukta", serif; font-weight: 400; margin: 0; }
+h1, h2, h3, .brand, .screen-title { font-family: "Yatra One", "Mukta", "Noto Sans Bengali", "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Gujarati", "Noto Sans Gurmukhi", "Noto Sans Oriya", "Noto Nastaliq Urdu", serif; font-weight: 400; margin: 0; }
 .brand { font-size: 34px; color: var(--haldi); letter-spacing: 0.03em; line-height: 1.1; }
 .tagline { margin: 2px 0 0; color: var(--muted); font-size: 15px; }
 .screen-title { font-size: 26px; color: var(--haldi); margin: 4px 0 14px; }
@@ -349,3 +349,57 @@ input:focus { border-color: var(--haldi); outline: none; }
   padding-top: 8px; border-top: 1px dashed rgba(233, 178, 60, 0.2); }
 .shake-fixes .btn { flex: none; }
 .sens-hint { flex-basis: 100%; margin: 2px 0 0; }
+
+/* ---- Feedback after a trip, quick reports, Rider Eyes ---- */
+.row-end { display: flex; justify-content: flex-end; margin: 4px 0 8px; }
+.sheet-backdrop {
+  position: fixed; inset: 0; z-index: 60; background: rgba(10, 8, 24, 0.72);
+  display: flex; align-items: flex-end; justify-content: center; padding: 12px;
+}
+.sheet { width: 100%; max-width: 520px; max-height: 88vh; overflow-y: auto; margin-bottom: 8px; }
+.sheet h2 { color: var(--haldi); margin-bottom: 4px; }
+.stars { display: flex; gap: 6px; margin: 10px 0 4px; }
+.star {
+  font-size: 34px; line-height: 1; background: none; border: 0; color: var(--ink-3); cursor: pointer; padding: 4px;
+}
+.star.on { color: var(--haldi); }
+.fb-places { list-style: none; padding: 0; margin: 0 0 8px; }
+.fb-places li {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 0; border-bottom: 1px solid var(--line);
+}
+.fb-place-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip-btn {
+  border: 1px solid var(--line); background: var(--ink-3); color: var(--paper);
+  border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer;
+}
+.chip-btn.on.good { background: var(--neem); border-color: var(--neem); color: var(--ink); }
+.chip-btn.on.bad { background: var(--sindoor); border-color: var(--sindoor); color: #fff; }
+.fb-comment { display: block; margin: 10px 0; }
+.fb-comment textarea {
+  width: 100%; box-sizing: border-box; background: var(--ink-3); color: var(--paper);
+  border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: inherit;
+}
+.quick-report p { margin: 0 0 8px; }
+.rider-eyes .re-video {
+  position: relative; aspect-ratio: 4 / 3; background: #000; border-radius: 14px; overflow: hidden;
+  margin: 10px 0; border: 2px solid var(--line);
+}
+.rider-eyes .re-video.on { border-color: var(--neem); }
+.rider-eyes video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.re-video-hint {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  text-align: center; padding: 16px; color: var(--muted);
+}
+.re-score { font-size: 20px; margin: 4px 0; }
+.re-score strong { font-size: 32px; color: var(--haldi); }
+.re-privacy { margin: 0; padding-left: 18px; }
+.re-privacy li { margin: 4px 0; }
+[dir="rtl"] .re-privacy { padding-left: 0; padding-right: 18px; }
+
+/* Urdu: Nastaliq needs taller lines; Yatra One has no Urdu glyphs */
+:lang(ur) body, html[lang="ur"] { line-height: 2; }
+html[lang="ur"] h1, html[lang="ur"] h2, html[lang="ur"] h3, html[lang="ur"] .screen-title { font-family: "Noto Nastaliq Urdu", serif; }
+/* Phone numbers always read left to right, even in Urdu */
+html[dir="rtl"] .phone-input, html[dir="rtl"] input[type="tel"], html[dir="rtl"] input[inputmode="tel"],
+html[dir="rtl"] input[inputmode="numeric"] { direction: ltr; text-align: left; }

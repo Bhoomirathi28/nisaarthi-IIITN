@@ -5,7 +5,7 @@ import math
 from collections import Counter
 from datetime import datetime, timezone
 
-from . import config
+from . import community, config
 from .engine import confidence as C
 from .engine import geo, scoring
 from .services import cache, geoapify, mapillary, mockdata, nebius, overpass, tavily, tomtom, weather
@@ -203,6 +203,31 @@ def _police_on_route(scored_places):
             for p in scored_places if p["kind"] == "police"]
 
 
+# ---- Community evidence (feedback, quick reports, Rider Eyes) ----
+
+def _route_box(routes, pad=CORRIDOR_DEG):
+    pts = [p for r in routes for p in r["coords"]]
+    if not pts:
+        return None
+    lats, lons = [p[0] for p in pts], [p[1] for p in pts]
+    return (min(lats) - pad, min(lons) - pad, max(lats) + pad, max(lons) + pad)
+
+
+def _community(routes):
+    """(place reports by place id, street-light evidence). Never lets a database problem stop a plan."""
+    box = _route_box(routes)
+    if box is None:
+        return {}, []
+    try:
+        conn = community.connect()
+        try:
+            return community.place_reports(conn, box), community.street_evidence(conn, box)
+        finally:
+            conn.close()
+    except Exception:
+        return {}, []
+
+
 # ---- The plan ----
 
 async def plan(origin, dest, departure, deadline, mode, stops=()):
@@ -227,13 +252,17 @@ async def plan(origin, dest, departure, deadline, mode, stops=()):
         wx["label"] = C.PROBABLE  # current weather used for a trip more than an hour away
 
     p_label = _places_label(places) if places_state != "none" else C.UNKNOWN
+    place_reports, street_evidence = _community(routes)
+    if place_reports:
+        places = [{**p, "community": place_reports[p["id"]]} if p.get("id") in place_reports else p for p in places]
     scored = []
     for r, tr in zip(routes, traffic):
         r_label = C.source_label(r.get("source"), r.get("fetched_at"), config.FRESH_MINUTES)
         duration = r.get("duration_s")
         if tr and duration:
             duration = duration * tr["delay_factor"]
-        r = {**r, "duration_s": duration, "route_label": r_label, "poi_label": p_label, "cctv_known": cctv_known}
+        r = {**r, "duration_s": duration, "route_label": r_label, "poi_label": p_label, "cctv_known": cctv_known,
+             "street_evidence": street_evidence}
         res = scoring.score_route(r, places, departure, config.PLACES_FRESH_MINUTES)
         res = scoring.apply_weather(res, wx)
         res["feasibility"] = scoring.feasibility(departure, res["duration_s"], deadline)
@@ -265,6 +294,7 @@ async def plan(origin, dest, departure, deadline, mode, stops=()):
                         "advisories": closures_state, "ai": "live" if any(ai) else "none",
                         "traffic": (traffic[0] or {}).get("source", "none") if traffic else "none"},
         "fresh_minutes": config.FRESH_MINUTES,
+        "community": {"places_reported": len(place_reports), "street_readings": len(street_evidence)},
     }
 
 

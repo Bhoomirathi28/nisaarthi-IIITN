@@ -10,7 +10,7 @@ not just right now.
 from datetime import timedelta
 
 from . import confidence as C
-from . import coverage, geo, hours
+from . import coverage, crowd, geo, hours
 
 OPEN_PLACE_KINDS = {"shop", "food", "pharmacy", "fuel", "atm"}
 HELP_KINDS = {"police", "hospital", "pharmacy"}
@@ -29,6 +29,7 @@ WEIGHTS = {
     "turns": 0.10,
     "transport": 0.10,
     "cctv": 0.10,
+    "street_light": 0.10,  # Rider Eyes night readings and worker reports; UNKNOWN (left out) until enough data
 }
 
 
@@ -45,6 +46,9 @@ def place_status(poi, eta, fresh_minutes, now=None):
     kind = poi.get("kind")
     if kind in CCTV_KINDS:
         return None, data_label  # cameras have no hours
+    reported = crowd.place_override(poi, eta)
+    if reported is not None:
+        return reported
     is_open = hours.open_at(poi.get("opening_hours"), eta)
     if is_open is not None:
         return is_open, data_label
@@ -176,6 +180,9 @@ def score_route(route, pois, departure, fresh_minutes=15, now=None):
             "value": {"count": len(spots), "cameras": len(cams)},
             "label": labels_of(cams, empty_label),
         }
+
+    # 8. Street light: Rider Eyes night readings and worker reports along the route
+    factors["street_light"] = crowd.street_light(route["coords"], route.get("street_evidence"), now)
 
     usable = {k: f for k, f in factors.items() if f["score"] is not None}
     wsum = sum(WEIGHTS[k] for k in usable) or 1

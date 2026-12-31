@@ -22,7 +22,7 @@ as one weighted factor alongside main roads, help points, turns, transport and C
 from datetime import timedelta
  
 from . import confidence as C
-from . import geo, hours
+from . import crowd, geo, hours
  
 # A place lights up the road around it for roughly this far.
 COVER_RADIUS_M = 300
@@ -54,6 +54,9 @@ def cover_status(poi, eta, fresh_minutes=15, now=None):
     0.0 closed, and None when the hours are unknown, which is never counted as cover.
     """
     data_label = C.source_label(poi.get("source"), poi.get("fetched_at"), fresh_minutes, now)
+    reported = crowd.place_override(poi, eta)
+    if reported is not None:  # workers who passed it at this hour said it was closed or open
+        return (0.5 if reported[0] else 0.0), reported[1]  # reported open counts as half cover, like PROBABLE
     schedule = hours.parse(poi.get("opening_hours"))
     if schedule is None:
         if poi.get("kind") in ALWAYS_OPEN_KINDS:

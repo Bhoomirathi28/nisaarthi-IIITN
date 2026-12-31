@@ -1,4 +1,6 @@
-const DEFAULT_URL = import.meta.env.VITE_API_URL || "http://10.0.2.2:8000";
+// VITE_API_URL=same-origin is for the web deployment, where the backend serves the app itself.
+const ENV_URL = import.meta.env.VITE_API_URL;
+const DEFAULT_URL = ENV_URL === "same-origin" ? "" : (ENV_URL || "http://10.0.2.2:8000");
 let base = DEFAULT_URL;
 let token = null;
 export const setToken = (t) => { token = t; };
@@ -43,4 +45,27 @@ export const api = {
     return request(`/places/search?${q}`, {}, 8000);
   },
   help: (lat, lon) => request(`/help/nearby?lat=${lat}&lon=${lon}`, {}, 30000),
+  feedback: (body) => request("/feedback", { method: "POST", body: JSON.stringify(body) }, 15000),
+  report: (body) => request("/reports", { method: "POST", body: JSON.stringify(body) }, 10000),
+  communityNear: (lat, lon) => request(`/community/near?lat=${lat}&lon=${lon}`, {}, 10000),
+  // Rider Eyes: one camera frame as multipart form data (the server keeps only the scores)
+  riderFrame: async (blob, { lat, lon, capturedAt }) => {
+    const form = new FormData();
+    form.append("image", blob, "frame.jpg");
+    form.append("lat", String(lat));
+    form.append("lon", String(lon));
+    if (capturedAt) form.append("captured_at", capturedAt);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      const res = await fetch(`${base}/rider-eyes/frame`, {
+        method: "POST", body: form, signal: ctrl.signal,
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  },
 };

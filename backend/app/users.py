@@ -35,7 +35,7 @@ class InvalidInput(ValueError):
 
 
 def connect(path=None):
-    conn = sqlite3.connect(path or DB_PATH)
+    conn = sqlite3.connect(path or DB_PATH, check_same_thread=False)  # one connection per request
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
