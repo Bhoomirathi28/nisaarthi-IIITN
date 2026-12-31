@@ -1,14 +1,18 @@
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal, Optional
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import io
 import json
+import os
+from pathlib import Path
 
-from . import config, planner, users
+from fastapi.staticfiles import StaticFiles
+
+from . import community, config, planner, users
 from .vision import street_check
 from .services import keycheck, mockdata
 
@@ -64,7 +68,7 @@ class ContactsUpdate(BaseModel):
 
 
 def db():
-    conn = users.connect()
+    conn = community.connect()
     try:
         yield conn
     finally:
@@ -192,3 +196,77 @@ def trafficcam_summary(night_only: bool = True, limit: int = 50):
     index = json.loads(STREET_INDEX.read_text())
     clips = [c for c in index["clips"] if c["night_by_time"] or not night_only]
     return {"summary": index["summary"], "clips": clips[:limit]}
+
+
+# ---- Community: post-trip feedback, quick reports, Rider Eyes ----
+
+class ReportIn(BaseModel):
+    kind: Literal["place_closed", "place_open", "dark", "lit"]
+    lat: float
+    lon: float
+    place_id: Optional[str] = None
+    place_name: Optional[str] = None
+
+
+class FeedbackIn(BaseModel):
+    rating: Optional[int] = Field(None, ge=1, le=5)
+    mode: Optional[Literal["walk", "motorcycle", "drive"]] = None
+    comment: Optional[str] = Field(None, max_length=300)
+    reports: List[ReportIn] = Field(default_factory=list, max_length=community.MAX_REPORTS_PER_FEEDBACK)
+
+
+@app.post("/feedback", status_code=201)
+def feedback(body: FeedbackIn, user=Depends(current_user), conn=Depends(db)):
+    """How the trip went, plus corrections: places that were closed or open, stretches that were dark or lit.
+    Corrections feed back into scoring for everyone (PROBABLE, near the hour they were reported)."""
+    try:
+        return community.save_feedback(conn, user["id"], body.rating, body.mode, body.comment,
+                                       [r.model_dump() for r in body.reports])
+    except community.InvalidInput as e:
+        raise _bad(e)
+
+
+@app.post("/reports", status_code=201)
+def quick_report(body: ReportIn, user=Depends(current_user), conn=Depends(db)):
+    """One tap during a trip: "this stretch is dark", "this shop is closed"."""
+    try:
+        return community.save_report(conn, user["id"], body.model_dump())
+    except community.InvalidInput as e:
+        raise _bad(e)
+
+
+@app.get("/community/near")
+def community_near(lat: float, lon: float, radius_km: float = 2.0, conn=Depends(db)):
+    """Street-light map squares (Rider Eyes readings and worker reports) around a point."""
+    d = max(0.2, min(radius_km, 10.0)) / 111.0
+    return {"cells": community.map_cells(conn, (lat - d, lon - d, lat + d, lon + d))}
+
+
+@app.post("/rider-eyes/frame", status_code=201)
+async def rider_eyes_frame(image: UploadFile = File(...), lat: float = Form(...), lon: float = Form(...),
+                           captured_at: Optional[str] = Form(None), user=Depends(current_user), conn=Depends(db)):
+    """A delivery rider's phone sends one camera frame. Only the lighting and activity scores are kept;
+    the image is scored in memory and thrown away. Faces are never stored."""
+    data = await image.read()
+    if len(data) > 4 * 1024 * 1024:
+        raise HTTPException(413, "image_too_large")
+    try:
+        result = street_check.check(io.BytesIO(data)).to_dict()
+    except Exception:
+        raise HTTPException(422, "not_an_image")
+    finally:
+        del data
+    at = _parse_time(captured_at) if captured_at else None
+    try:
+        saved = community.save_street_obs(conn, user["id"], lat, lon, result, at)
+    except community.InvalidInput as e:
+        raise _bad(e)
+    return {**{k: result[k] for k in ("lighting_score", "activity_score", "street_score", "verdict", "ir_mode")},
+            "night": saved["night"], "image_stored": False}
+
+
+# ---- Web app: in a deployment the backend also serves the built app (mobile/dist) ----
+# Mounted last, so every API route above wins. Set WEB_DIST to change the folder, or to "" to turn it off.
+_web = os.getenv("WEB_DIST", str(config.BASE_DIR.parent / "mobile" / "dist"))
+if _web and (Path(_web) / "index.html").exists():
+    app.mount("/", StaticFiles(directory=_web, html=True), name="web")
