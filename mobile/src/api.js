@@ -1,6 +1,12 @@
 // VITE_API_URL=same-origin is for the web deployment, where the backend serves the app itself.
 const ENV_URL = import.meta.env.VITE_API_URL;
-const DEFAULT_URL = ENV_URL === "same-origin" ? "" : (ENV_URL || "http://10.0.2.2:8000");
+// With no address set: in a browser, the backend on the same computer (port 8000); in the Android
+// emulator, 10.0.2.2 (the computer running the emulator).
+const isNativeApp = typeof window !== "undefined" && !!window.Capacitor?.isNativePlatform?.();
+const browserDefault = typeof window !== "undefined" && window.location?.hostname
+  ? `${window.location.protocol === "https:" ? "https" : "http"}://${window.location.hostname}:8000`
+  : "http://localhost:8000";
+const DEFAULT_URL = ENV_URL === "same-origin" ? "" : (ENV_URL || (isNativeApp ? "http://10.0.2.2:8000" : browserDefault));
 let base = DEFAULT_URL;
 let token = null;
 export const setToken = (t) => { token = t; };
