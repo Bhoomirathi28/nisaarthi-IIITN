@@ -207,6 +207,7 @@ function SafetyNet({ serverTrip, background, online }) {
       <ul className="net-list small">
         {lateAt && <li>{t("net_late", { time: lateAt })}</li>}
         <li>{background ? t("net_silent") : t("net_keep_open")}</li>
+        {background && <li>{t("net_sim")}</li>}
         <li>{t("net_no_sim")}</li>
       </ul>
       <button className="btn btn-ghost" onClick={share}>{copied ? t("net_copied") : t("net_share")}</button>

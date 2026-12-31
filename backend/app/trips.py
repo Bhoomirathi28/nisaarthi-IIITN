@@ -9,7 +9,9 @@
    - the worker is late: not arrived REACH_GRACE_MIN minutes after the reach-by time.
 4. An SOS can also come in over the internet (POST /sos), for a phone with no SIM or no signal.
    The server texts the contacts, whatever happened to the phone's own SMS.
-5. Every alert carries a private link (/t/<code>) to the last known location, which works for
+5. If the SIM card is taken out during a trip (the Android service reports SIM "ready" then
+   "absent"), the contacts are texted at once, and the silence alert drops to SIM_SILENCE_MIN.
+6. Every alert carries a private link (/t/<code>) to the last known location, which works for
    PAGE_KEEP_H hours after the trip. Check-ins are deleted CHECKIN_KEEP_DAYS days after the trip ends.
 """
 import json
@@ -24,6 +26,7 @@ IST = timezone(timedelta(hours=5, minutes=30))
 
 CHECKIN_EVERY_S = 120
 SILENCE_MIN = 10
+SIM_SILENCE_MIN = 4      # after the SIM was pulled out, a silent phone is alerted sooner
 REACH_GRACE_MIN = 15
 ARRIVED_M = 150
 MAX_TRIP_H = 8           # a trip nobody ended stops being watched this long after its reach-by time (or start)
@@ -48,6 +51,7 @@ CREATE TABLE IF NOT EXISTS trips (
   last_heard_at TEXT,              -- when the server last heard from the phone
   last_at TEXT, last_lat REAL, last_lon REAL, last_accuracy REAL, last_battery INTEGER, last_sim TEXT,
   silent_alert_at TEXT, late_alert_at TEXT, sos_at TEXT, sos_count INTEGER NOT NULL DEFAULT 0,
+  sim_alert_at TEXT,
   contacts_json TEXT NOT NULL,
   link_base TEXT NOT NULL
 );
@@ -75,6 +79,9 @@ class InvalidInput(ValueError):
 
 def init(conn):
     conn.executescript(SCHEMA + alerts.SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(trips)")}
+    if "sim_alert_at" not in cols:  # databases made before the SIM alert
+        conn.execute("ALTER TABLE trips ADD COLUMN sim_alert_at TEXT")
 
 
 def _iso(dt):
@@ -138,7 +145,7 @@ def _text(conn, trip, kind, body):
 
 
 def _was_alerted(trip):
-    return bool(trip["silent_alert_at"] or trip["late_alert_at"] or trip["sos_at"])
+    return bool(trip["silent_alert_at"] or trip["late_alert_at"] or trip["sos_at"] or trip["sim_alert_at"])
 
 
 # ---- Start, check in, end ----
@@ -166,8 +173,9 @@ def start_trip(conn, user, *, dest=None, dest_name=None, reach_by=None, backgrou
     return _row(conn, trip_id)
 
 
-def add_checkins(conn, trip, points, now=None, check_arrival=True, background=False):
-    """points: [{at, lat, lon, accuracy?, battery?, sim?, net?}]. Returns the trip's state for the app."""
+def add_checkins(conn, trip, points, now=None, check_arrival=True, background=False, sim=None):
+    """points: [{at, lat, lon, accuracy?, battery?, sim?, net?}]. sim: the phone's SIM state now
+    ("ready", "absent", "other"), sent even with no location. Returns the trip's state for the app."""
     now = now or datetime.now(timezone.utc)
     if trip["status"] != "active":
         return {"status": trip["status"], "end_reason": trip["end_reason"], "arrived": trip["end_reason"] == "arrived"}
@@ -188,10 +196,25 @@ def add_checkins(conn, trip, points, now=None, check_arrival=True, background=Fa
         conn.execute("UPDATE trips SET background = 1 WHERE id = ?", (trip["id"],))
     latest = max(rows, key=lambda r: r[1]) if rows else None
     if latest and (not trip["last_at"] or latest[1] >= trip["last_at"]):
-        conn.execute("UPDATE trips SET last_at=?, last_lat=?, last_lon=?, last_accuracy=?, last_battery=?, last_sim=? "
-                     "WHERE id = ?", (latest[1], latest[2], latest[3], latest[4], latest[5], latest[6], trip["id"]))
+        conn.execute("UPDATE trips SET last_at=?, last_lat=?, last_lon=?, last_accuracy=?, last_battery=? "
+                     "WHERE id = ?", (latest[1], latest[2], latest[3], latest[4], latest[5], trip["id"]))
+    new_sim = sim or (latest[6] if latest else None)
+    if new_sim:
+        conn.execute("UPDATE trips SET last_sim = ? WHERE id = ?", (new_sim, trip["id"]))
     conn.commit()
+    sim_pulled = trip["last_sim"] == "ready" and new_sim == "absent"
     trip = _row(conn, trip["id"])
+
+    # The SIM was taken out mid-trip (a thief's first move): tell the contacts straight away.
+    # A phone that started the trip with no SIM never alerts.
+    if sim_pulled and trip["kind"] == "trip" and _claim(conn, trip["id"], "sim_alert_at", now):
+        trip = _row(conn, trip["id"])
+        name = _first_name(trip["user_name"])
+        where = (f"Last location ({_hhmm(_dt(trip['last_at']))})" if trip["last_lat"] is not None
+                 else "Location not known yet")
+        _text(conn, trip, "sim_removed",
+              f"NISAARTHI ALERT: The SIM card was removed from {name}'s phone at {_hhmm(now)} on the way home. "
+              f"Calls to {name} may not connect. {where}: {link(trip)} Please check on them.")
 
     # The phone was reported silent and is back: tell the contacts, and watch for silence again
     if trip["silent_alert_at"]:
@@ -282,7 +305,8 @@ def run_watchdog(conn, now=None):
         seen_txt = f"Last location ({_hhmm(seen)})" if t["last_lat"] is not None else "Location not known"
 
         heard = _dt(t["last_heard_at"]) or _dt(t["started_at"])
-        if (t["kind"] == "trip" and t["background"] and now - heard > timedelta(minutes=SILENCE_MIN)
+        silence = SIM_SILENCE_MIN if t["sim_alert_at"] else SILENCE_MIN
+        if (t["kind"] == "trip" and t["background"] and now - heard > timedelta(minutes=silence)
                 and _claim(conn, trip_id, "silent_alert_at", now)):
             _text(conn, t, "silent",
                   f"NISAARTHI ALERT: {name}'s phone stopped responding at {_hhmm(heard)} on the way home. "
@@ -330,6 +354,8 @@ def public_view(conn, public_token, now=None):
         state = "sos"
     elif t["silent_alert_at"]:
         state = "silent"
+    elif t["sim_alert_at"]:
+        state = "sim_removed"
     elif t["late_alert_at"]:
         state = "late"
     else:

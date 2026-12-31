@@ -240,3 +240,48 @@ def test_background_service_turns_on_silence_watch(client, auth):
     assert watchdog(now_utc() + timedelta(minutes=11))["silent"] == []
     client.post(f"/trips/{t['id']}/checkins", json={"points": [], "background": True}, headers=auth)
     assert watchdog(now_utc() + timedelta(minutes=11))["silent"] == [t["id"]]
+
+
+def checkin(client, auth, t, **body):
+    return client.post(f"/trips/{t['id']}/checkins", json={"points": [], "background": True, **body}, headers=auth)
+
+
+def test_sim_pulled_out_alerts_contacts_once(client, auth):
+    t = start(client, auth)
+    client.post(f"/trips/{t['id']}/checkins", json={"points": [{**START, "sim": "ready"}], "background": True},
+                headers=auth)
+    checkin(client, auth, t, sim="absent")
+    checkin(client, auth, t, sim="absent")
+    sent = texts("sim_removed")
+    assert len(sent) == 1 and "SIM card was removed from Asha's phone" in sent[0]["body"] and t["link"] in sent[0]["body"]
+    code = t["link"].rsplit("/", 1)[1]
+    assert client.get(f"/t/{code}/data").json()["state"] == "sim_removed"
+
+
+def test_phone_without_sim_never_sim_alerts(client, auth):
+    t = start(client, auth)
+    checkin(client, auth, t, sim="absent")
+    checkin(client, auth, t, sim="absent")
+    assert texts("sim_removed") == []
+
+
+def test_silence_alert_comes_sooner_after_sim_removed(client, auth):
+    t = start(client, auth)
+    checkin(client, auth, t, sim="ready")
+    checkin(client, auth, t, sim="absent")
+    assert watchdog(now_utc() + timedelta(minutes=5))["silent"] == [t["id"]]
+
+
+def test_sim_state_from_points_also_counts(client, auth):
+    t = start(client, auth)
+    client.post(f"/trips/{t['id']}/checkins", json={"points": [{**START, "sim": "ready"}]}, headers=auth)
+    client.post(f"/trips/{t['id']}/checkins", json={"points": [{**START, "sim": "absent"}]}, headers=auth)
+    assert len(texts("sim_removed")) == 1
+
+
+def test_safe_message_after_sim_alert(client, auth):
+    t = start(client, auth)
+    checkin(client, auth, t, sim="ready")
+    checkin(client, auth, t, sim="absent")
+    client.post(f"/trips/{t['id']}/end", headers=auth)
+    assert len(texts("safe")) == 1

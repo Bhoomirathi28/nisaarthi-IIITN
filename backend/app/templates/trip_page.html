@@ -61,6 +61,7 @@ function ago(iso, nowIso) {
 const TEXT = {
   sos:     (n) => [`${n} sent an SOS`, `${n} ने SOS भेजा है`, "Call them now. If they don't answer, call 112 and share this location."],
   silent:  (n) => [`${n}'s phone stopped responding`, `${n} का फ़ोन जवाब नहीं दे रहा`, "This is the last place the phone reported. Please call them."],
+  sim_removed: (n) => [`The SIM was removed from ${n}'s phone`, `${n} के फ़ोन से SIM निकाली गई`, "Calls to them may not connect. This is the phone's last reported place. Please check on them."],
   late:    (n) => [`${n} has not reached home yet`, `${n} अभी घर नहीं पहुँचे`, "They are past their reach-by time. Please call them."],
   active:  (n) => [`${n} is on the way home`, `${n} घर के रास्ते पर हैं`, "Live location from their phone."],
   ended:   (n) => [`${n}'s trip has ended`, `${n} की यात्रा समाप्त हुई`, "Location is no longer shared."],
@@ -71,7 +72,7 @@ const TEXT = {
 function render(d) {
   const [en, hi, sub] = (TEXT[d.state] || TEXT.active)(d.name);
   const b = document.getElementById("banner");
-  b.className = "banner " + ({ sos: "sos", silent: "silent", late: "late", arrived: "ok", ended: "ok" }[d.state] || "");
+  b.className = "banner " + ({ sos: "sos", silent: "silent", sim_removed: "silent", late: "late", arrived: "ok", ended: "ok" }[d.state] || "");
   b.querySelector("h1").innerHTML = "";
   b.querySelector("h1").append(en, Object.assign(document.createElement("span"), { className: "hi", textContent: hi }));
   b.querySelector("p").textContent = sub;

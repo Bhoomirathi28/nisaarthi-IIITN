@@ -329,6 +329,7 @@ class CheckinPoint(BaseModel):
 class CheckinsIn(BaseModel):
     points: List[CheckinPoint] = Field(default_factory=list, max_length=trips.MAX_POINTS)
     background: bool = False   # sent by the Android service: from now on a silent phone means an alert
+    sim: Optional[Literal["ready", "absent", "other"]] = None  # SIM state now; "absent" after "ready" alerts contacts
 
 
 class SosIn(BaseModel):
@@ -378,7 +379,7 @@ def trip_active(user=Depends(current_user), conn=Depends(db)):
 def trip_checkins(trip_id: str, body: CheckinsIn, user=Depends(current_user), conn=Depends(db)):
     """The phone's heartbeat: one or more locations (points saved offline carry their own time)."""
     t = _own(conn, user, trip_id)
-    return trips.add_checkins(conn, t, [_point(p) for p in body.points], background=body.background)
+    return trips.add_checkins(conn, t, [_point(p) for p in body.points], background=body.background, sim=body.sim)
 
 
 @app.post("/trips/{trip_id}/end")

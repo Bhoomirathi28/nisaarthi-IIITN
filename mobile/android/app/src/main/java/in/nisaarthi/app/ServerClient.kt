@@ -45,13 +45,13 @@ object ServerClient {
         val permanent get() = code in 400..499 && code != 401 && code != 429
     }
 
-    fun point(c: Context, fix: Location): JSONObject = JSONObject()
+    fun point(c: Context, fix: Location, sim: String?): JSONObject = JSONObject()
         .put("lat", fix.latitude)
         .put("lon", fix.longitude)
         .put("at", Instant.ofEpochMilli(fix.time).toString())
         .put("accuracy", fix.accuracy.toDouble())
         .put("battery", battery(c))
-        .put("sim", simState(c))
+        .put("sim", sim)
         .put("net", network(c))
 
     fun battery(c: Context): Int? = runCatching {
