@@ -293,6 +293,9 @@ The phone's own SMS fails if the SIM is pulled out, broken, missing or has no si
 | **SIM-removal alert** | During a trip the Android service watches the SIM card (system broadcast plus a check every 10 seconds). If a SIM that was working is taken out and stays out for 20 seconds, the phone checks in at once over Wi-Fi or mobile data and the server texts every contact; check-ins then come every 30 seconds and the silent-phone alert drops to 4 minutes. A phone that started the trip with no SIM never triggers it. |
 | **SOS over the internet** | Every SOS (button, or shake on Android) is also sent to `POST /sos`, retried every 15 seconds for 5 minutes. The server texts every contact a live-location link, so an SOS gets out from a phone with no SIM, only Wi-Fi. A repeat within 2 minutes is ignored, so the app and the service can both send it. |
 | **Live location page** | Alerts link to `/t/<code>`: a private page (long random code, no index, no contacts' numbers) with the last location, time, battery, reach-by time, a 2-hour trail, Call 112 and Directions. Refreshes every 30 seconds. A trip that ended well shows no location; the link stops working 24 hours after the trip. |
+| **Connection status** | The trip card shows how an SOS would get out right now: SIM and internet, SMS only, internet only (no SIM) or neither (with a Call 112 button). On Android the SIM and network are checked every 20 seconds. The SOS screen notes that emergency calls work without a SIM. |
+| **Late warning** | Past the reach-by time, the trip card says when the late alert will go out, with an **I'm safe** button that ends the trip first. |
+| **Contacts told once** | A contact gets one SMS the first time they are added, so a later alert is not a surprise. |
 | **"I'm safe"** | Ending a trip after an alert texts the contacts that the worker is safe (or reached home). |
 | **SMS provider** | `SMS_PROVIDER=log` (default: messages are only logged in the `alerts` table), `fast2sms` (Quick SMS route `q` needs no DLT registration; route `dlt` uses an approved template) or `twilio`. Every attempt is recorded in the `alerts` table. |
 | **Privacy** | Check-ins are deleted 7 days after a trip ends. |
@@ -542,7 +545,7 @@ cd mobile/android
 ./gradlew testDebugUnitTest
 ```
 
-- 89 backend tests: scoring engine, coverage, routes page, trips, users, key checks, street check, community feedback and Rider Eyes (`tests/test_community.py`), and server trips, the dead-man switch, SOS over the internet, the SIM-removal alert and the live-location page (`tests/test_trips.py`).
+- 90 backend tests: scoring engine, coverage, routes page, trips, users, key checks, street check, community feedback and Rider Eyes (`tests/test_community.py`), and server trips, the dead-man switch, SOS over the internet, the SIM-removal alert and the live-location page (`tests/test_trips.py`).
 - `ShakeDetectorTest.kt` covers shake detection and the SOS SMS text.
 - Real-phone testing is needed for the shake service on different Android brands.
 

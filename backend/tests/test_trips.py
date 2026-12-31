@@ -88,7 +88,7 @@ def test_checkin_and_arrival_ends_trip(client, auth):
     r = client.post(f"/trips/{t['id']}/checkins", json={"points": [{"lat": 21.1505, "lon": 79.1003}]}, headers=auth)
     assert r.json()["arrived"] is True
     assert client.get("/trips/active", headers=auth).json()["trip"] is None
-    assert texts() == []  # nobody was alerted, so nobody is told "safe"
+    assert texts("safe") == []  # nobody was alerted, so nobody is told "safe"
 
 
 def test_other_users_cannot_touch_my_trip(client, auth):
@@ -144,7 +144,7 @@ def test_ending_after_an_alert_tells_contacts_safe(client, auth):
 def test_old_trips_expire_without_alerts(client, auth):
     t = start(client, auth, background=False)
     assert watchdog(now_utc() + timedelta(hours=9))["expired"] == [t["id"]]
-    assert texts() == []
+    assert [r["kind"] for r in texts()] == ["contact_added"]
 
 
 def test_sos_over_internet_without_trip(client, auth):
@@ -285,3 +285,11 @@ def test_safe_message_after_sim_alert(client, auth):
     checkin(client, auth, t, sim="absent")
     client.post(f"/trips/{t['id']}/end", headers=auth)
     assert len(texts("safe")) == 1
+
+
+def test_new_contacts_are_told_once(client, auth):
+    assert len(texts("contact_added")) == 1 and "added you as an emergency contact" in texts("contact_added")[0]["body"]
+    client.put("/users/me/contacts", json={"contacts": [{"name": "Ravi", "phone": "9123456789"},
+                                                         {"name": "Meena", "phone": "9000000003"}]}, headers=auth)
+    sent = texts("contact_added")
+    assert [r["phone"] for r in sent] == ["+919123456789", "+919000000003"]  # Ravi is not told twice

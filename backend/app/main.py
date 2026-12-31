@@ -131,6 +131,7 @@ def sign_up(body: SignUp, conn=Depends(db)):
                                         [c.model_dump() for c in body.contacts])
     except users.InvalidInput as e:
         raise _bad(e)
+    trips.notify_new_contacts(conn, user)
     return {"user": user, "token": token}
 
 
@@ -150,9 +151,11 @@ def update_me(body: ProfileUpdate, user=Depends(current_user), conn=Depends(db))
 @app.put("/users/me/contacts")
 def update_contacts(body: ContactsUpdate, user=Depends(current_user), conn=Depends(db)):
     try:
-        return {"contacts": users.replace_contacts(conn, user["id"], [c.model_dump() for c in body.contacts])}
+        contacts = users.replace_contacts(conn, user["id"], [c.model_dump() for c in body.contacts])
     except users.InvalidInput as e:
         raise _bad(e)
+    trips.notify_new_contacts(conn, {**user, "contacts": contacts})
+    return {"contacts": contacts}
 
 
 @app.get("/health")

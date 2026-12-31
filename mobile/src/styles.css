@@ -408,3 +408,14 @@ html[lang="ur"] h1, html[lang="ur"] h2, html[lang="ur"] h3, html[lang="ur"] .scr
 /* Phone numbers always read left to right, even in Urdu */
 html[dir="rtl"] .phone-input, html[dir="rtl"] input[type="tel"], html[dir="rtl"] input[inputmode="tel"],
 html[dir="rtl"] input[inputmode="numeric"] { direction: ltr; text-align: left; }
+
+/* Connection status on the trip card (how an SOS would get out right now) */
+.conn { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,.05); }
+.conn-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.conn-good .conn-dot { background: var(--neem); }
+.conn-warn .conn-dot { background: #f5a524; }
+.conn-bad { background: rgba(229,72,77,.15); }
+.conn-bad .conn-dot { background: #e5484d; }
+.conn .btn { margin-inline-start: auto; padding: 6px 14px; }
+.late-warn { margin: 8px 0; padding: 10px 12px; border-radius: 10px; border: 1px solid #f5a524; background: rgba(245,165,36,.12); display: grid; gap: 8px; }
+.sos-hint { font-size: 13px; opacity: .85; margin: -4px 0 4px; text-align: center; }

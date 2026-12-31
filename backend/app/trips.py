@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS checkins (
   received_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS checkins_trip ON checkins(trip_id, at);
+CREATE TABLE IF NOT EXISTS contact_notices (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  phone TEXT NOT NULL,
+  sent_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, phone)
+);
 """
 
 
@@ -146,6 +152,26 @@ def _text(conn, trip, kind, body):
 
 def _was_alerted(trip):
     return bool(trip["silent_alert_at"] or trip["late_alert_at"] or trip["sos_at"] or trip["sim_alert_at"])
+
+
+# ---- Contacts are told once that they were added ----
+
+def notify_new_contacts(conn, user, now=None):
+    """One SMS to each contact the first time they are added, so an alert later is not a surprise
+    (and not mistaken for spam). Returns how many were told."""
+    now = now or datetime.now(timezone.utc)
+    told = {r["phone"] for r in conn.execute("SELECT phone FROM contact_notices WHERE user_id = ?", (user["id"],))}
+    new = [c["phone"] for c in user["contacts"] if c["phone"] not in told]
+    if not new:
+        return 0
+    name = _first_name(user["name"])
+    alerts.send(conn, new, f"NISAARTHI: {name} added you as an emergency contact for late-night trips home. "
+                           f"You will get an SMS with {name}'s location only if they need help.",
+                "contact_added", user_id=user["id"])
+    conn.executemany("INSERT OR IGNORE INTO contact_notices (user_id, phone, sent_at) VALUES (?,?,?)",
+                     [(user["id"], p, _iso(now)) for p in new])
+    conn.commit()
+    return len(new)
 
 
 # ---- Start, check in, end ----

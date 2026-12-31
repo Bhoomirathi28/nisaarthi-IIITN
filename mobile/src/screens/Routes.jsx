@@ -181,13 +181,47 @@ function ShakeCard({ shake, onEndTrip, onRefresh, onStart }) {
   );
 }
 
+// How an SOS would get out right now. sim is "ready", "absent" or "other" on Android, unknown in a browser.
+function ConnStatus({ online, sim }) {
+  const { t } = useT();
+  let key, tone;
+  if (sim === "absent") { key = online ? "conn_net_only" : "conn_none"; tone = online ? "warn" : "bad"; }
+  else if (sim === "ready") { key = online ? "conn_all" : "conn_sms_only"; tone = online ? "good" : "warn"; }
+  else { key = online ? "conn_web_online" : "conn_web_offline"; tone = online ? "good" : "warn"; }
+  return (
+    <div className={`conn conn-${tone}`} role="status">
+      <span className="conn-dot" aria-hidden="true" /> <span className="small">{t(key)}</span>
+      {tone === "bad" && <button className="btn btn-sos" onClick={() => call("112")}>{t("call112")}</button>}
+    </div>
+  );
+}
+
+// Past the reach-by time: say exactly when contacts get the late alert, so a safe worker can stop it
+function LateWarning({ serverTrip, onEndTrip }) {
+  const { t } = useT();
+  if (!serverTrip?.reach_by || Date.now() < new Date(serverTrip.reach_by).getTime()) return null;
+  const at = new Date(new Date(serverTrip.reach_by).getTime() + (serverTrip.late_after_minutes || 15) * 60000);
+  const passed = Date.now() >= at.getTime();
+  return (
+    <div className="late-warn" role="alert">
+      <p className="small">{passed ? t("late_sent") : t("late_soon", { time: clock(at.toISOString()) })}</p>
+      <button className="btn btn-primary" onClick={onEndTrip}>{t("im_safe")}</button>
+    </div>
+  );
+}
+
 // The server watches the trip, so contacts are alerted even if the SIM is pulled out,
 // the phone is broken or switched off.
-function SafetyNet({ serverTrip, background, online }) {
+function SafetyNet({ serverTrip, background, online, sim, onEndTrip }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
   if (!serverTrip) {
-    return <section className="panel net-card off"><p className="small">{t(online ? "net_off" : "net_offline")}</p></section>;
+    return (
+      <section className="panel net-card off">
+        <ConnStatus online={online} sim={sim} />
+        <p className="small">{t(online ? "net_off" : "net_offline")}</p>
+      </section>
+    );
   }
   const lateAt = serverTrip.reach_by
     ? clock(new Date(new Date(serverTrip.reach_by).getTime() + (serverTrip.late_after_minutes || 15) * 60000).toISOString())
@@ -204,6 +238,8 @@ function SafetyNet({ serverTrip, background, online }) {
   return (
     <section className="panel net-card">
       <p className="shake-title"><span className="shake-dot" aria-hidden="true" /> {t("net_on_title")}</p>
+      <ConnStatus online={online} sim={sim} />
+      <LateWarning serverTrip={serverTrip} onEndTrip={onEndTrip} />
       <ul className="net-list small">
         {lateAt && <li>{t("net_late", { time: lateAt })}</li>}
         <li>{background ? t("net_silent") : t("net_keep_open")}</li>
@@ -231,6 +267,13 @@ export default function Routes({ plan, error, online, runPlan, onEdit, shake, sh
 
   useEffect(() => { setSel(0); }, [plan.generated_at]);
 
+  // SIM and network can change at any time (SIM pulled out, Wi-Fi lost); check every 20 s on Android
+  useEffect(() => {
+    if (!shake?.available) return;
+    const id = setInterval(onRefreshShake, 20000);
+    return () => clearInterval(id);
+  }, [shake?.available, onRefreshShake]);
+
   const pick = (i) => {
     setSel(i);
     requestAnimationFrame(() => cardRefs.current[i]?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -257,7 +300,7 @@ export default function Routes({ plan, error, online, runPlan, onEdit, shake, sh
       {shake?.available && shakeOn && (
         <ShakeCard shake={shake} onEndTrip={onEndTrip} onRefresh={onRefreshShake} onStart={onStartShake} />
       )}
-      <SafetyNet serverTrip={serverTrip} background={!!shake?.running} online={online} />
+      <SafetyNet serverTrip={serverTrip} background={!!shake?.running} online={online} sim={shake?.sim} onEndTrip={onEndTrip} />
       {!(shake?.available && shakeOn && shake.running) && (
         <div className="row-end"><button className="btn btn-ghost" onClick={onEndTrip}>{t("finish_trip")}</button></div>
       )}

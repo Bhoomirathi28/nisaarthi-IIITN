@@ -117,6 +117,8 @@ class ShakeSosPlugin : Plugin() {
             put("notificationsAllowed", nm.areNotificationsEnabled())
             put("fullScreenAllowed", if (Build.VERSION.SDK_INT >= 34) nm.canUseFullScreenIntent() else true)
             put("batteryUnrestricted", pm.isIgnoringBatteryOptimizations(context.packageName))
+            put("sim", ServerClient.simState(context))      // ready | absent | other
+            put("network", ServerClient.network(context))   // wifi | mobile | other | none
         }
     }
 }

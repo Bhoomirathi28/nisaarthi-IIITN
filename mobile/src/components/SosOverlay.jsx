@@ -41,6 +41,7 @@ function NativeSos({ contacts, native, onClose }) {
       <NetStatus state={native.internet} sent={native.internetSent} />
       <div className="sos-actions">
         <button className="btn btn-sos btn-big" onClick={() => call("112")}>{t("call112")}</button>
+        <p className="sos-hint">{t("call112_no_sim")}</p>
         {native.sent === 0 && contacts.length > 0 && (
           // Automatic sending failed (no SMS permission or no signal): open the SMS app instead
           <button className="btn btn-primary btn-big" onClick={() => sendSosSms(contacts, body())}>{t("send_sms")}</button>
@@ -118,6 +119,7 @@ function WebSos({ contacts, sirenAuto, onClose }) {
           <NetStatus state={net?.state} sent={net?.sent} />
           <div className="sos-actions">
             <button className="btn btn-sos btn-big" onClick={() => call("112")}>{t("call112")}</button>
+        <p className="sos-hint">{t("call112_no_sim")}</p>
             {contacts.length > 0 && (
               <button className="btn btn-primary btn-big" onClick={() => sendSosSms(contacts, body())}>
                 {t("send_sms")}
