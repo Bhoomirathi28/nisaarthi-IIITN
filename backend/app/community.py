@@ -6,7 +6,7 @@ PROBABLE at best (a fresh Rider Eyes reading counts as KNOWN for an hour, like o
 """
 from datetime import datetime, timedelta, timezone
 
-from . import users
+from . import trips, users
 
 IST = timezone(timedelta(hours=5, minutes=30))
 REPORT_KINDS = {"place_closed", "place_open", "dark", "lit"}
@@ -64,6 +64,7 @@ class InvalidInput(ValueError):
 def connect(path=None):
     conn = users.connect(path)
     conn.executescript(SCHEMA)
+    trips.init(conn)
     return conn
 
 

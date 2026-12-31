@@ -1,22 +1,59 @@
 from datetime import datetime, timedelta, timezone
 from typing import List, Literal, Optional
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+import asyncio
 import io
 import json
+import logging
 import os
 from pathlib import Path
 
 from fastapi.staticfiles import StaticFiles
 
-from . import community, config, planner, users
+from . import community, config, planner, trips, users
 from .vision import street_check
 from .services import keycheck, mockdata
 
-app = FastAPI(title="NISAARTHI API", version="0.1.0")
+log = logging.getLogger("nisaarthi")
+
+
+def _watchdog_once():
+    conn = community.connect()
+    try:
+        done = trips.run_watchdog(conn)
+        if done["silent"] or done["late"]:
+            log.warning("Watchdog alerts: %s", done)
+    finally:
+        conn.close()
+
+
+async def _watchdog_loop(every):
+    """The dead-man switch: checks every active trip once a minute (WATCHDOG_SECONDS, 0 turns it off)."""
+    while True:
+        try:
+            await asyncio.to_thread(_watchdog_once)
+        except Exception:
+            log.exception("watchdog failed")
+        await asyncio.sleep(every)
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    every = int(os.getenv("WATCHDOG_SECONDS", "60") or 0)
+    task = asyncio.create_task(_watchdog_loop(every)) if every > 0 else None
+    yield
+    if task:
+        task.cancel()
+
+
+app = FastAPI(title="NISAARTHI API", version="0.2.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -263,6 +300,122 @@ async def rider_eyes_frame(image: UploadFile = File(...), lat: float = Form(...)
         raise _bad(e)
     return {**{k: result[k] for k in ("lighting_score", "activity_score", "street_score", "verdict", "ir_mode")},
             "night": saved["night"], "image_stored": False}
+
+
+# ---- Trips: check-ins, the dead-man switch and SOS over the internet (works with no SIM) ----
+
+def _link_base(request: Request):
+    """Links in alert SMS. PUBLIC_URL must be set to the server's public address in a deployment."""
+    return (os.getenv("PUBLIC_URL", "").strip() or str(request.base_url)).rstrip("/")
+
+
+class TripStart(BaseModel):
+    destination: Optional[Point] = None
+    destination_name: Optional[str] = Field(None, max_length=80)
+    reach_by: Optional[str] = None
+    background: bool = False   # true when the Android service checks in with the app closed
+
+
+class CheckinPoint(BaseModel):
+    lat: float
+    lon: float
+    at: Optional[str] = None
+    accuracy: Optional[float] = None
+    battery: Optional[int] = Field(None, ge=0, le=100)
+    sim: Optional[str] = Field(None, max_length=20)
+    net: Optional[str] = Field(None, max_length=20)
+
+
+class CheckinsIn(BaseModel):
+    points: List[CheckinPoint] = Field(default_factory=list, max_length=trips.MAX_POINTS)
+    background: bool = False   # sent by the Android service: from now on a silent phone means an alert
+
+
+class SosIn(BaseModel):
+    trip_id: Optional[str] = None
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    accuracy: Optional[float] = None
+    at: Optional[str] = None
+    battery: Optional[int] = Field(None, ge=0, le=100)
+    source: Literal["shake", "button", "app", "sim_removed"] = "app"
+    sms_sent: Optional[int] = None   # how many SMS the phone itself managed to send
+    background: bool = False
+
+
+def _point(p):
+    d = p.model_dump()
+    d["at"] = _parse_time(p.at) if p.at else None
+    return d
+
+
+def _own(conn, user, trip_id):
+    try:
+        return trips.own_trip(conn, user["id"], trip_id)
+    except trips.NotFound:
+        raise HTTPException(404, "trip_not_found")
+
+
+@app.post("/trips", status_code=201)
+def trip_start(body: TripStart, request: Request, user=Depends(current_user), conn=Depends(db)):
+    """Start watching a trip. Starting another one ends this one."""
+    try:
+        t = trips.start_trip(conn, user, dest=(body.destination.lat, body.destination.lon) if body.destination else None,
+                             dest_name=body.destination_name, reach_by=_parse_time(body.reach_by),
+                             background=body.background, link_base=_link_base(request))
+    except trips.InvalidInput as e:
+        raise _bad(e)
+    return trips.summary(t)
+
+
+@app.get("/trips/active")
+def trip_active(user=Depends(current_user), conn=Depends(db)):
+    t = trips.active_trip(conn, user["id"])
+    return {"trip": trips.summary(t) if t else None}
+
+
+@app.post("/trips/{trip_id}/checkins")
+def trip_checkins(trip_id: str, body: CheckinsIn, user=Depends(current_user), conn=Depends(db)):
+    """The phone's heartbeat: one or more locations (points saved offline carry their own time)."""
+    t = _own(conn, user, trip_id)
+    return trips.add_checkins(conn, t, [_point(p) for p in body.points], background=body.background)
+
+
+@app.post("/trips/{trip_id}/end")
+def trip_end(trip_id: str, user=Depends(current_user), conn=Depends(db)):
+    """Finish trip / I'm safe. If contacts were alerted, they are told the worker is safe."""
+    t = _own(conn, user, trip_id)
+    return trips.summary(trips.end_trip(conn, t, "user"))
+
+
+@app.post("/sos", status_code=201)
+def sos(body: SosIn, request: Request, user=Depends(current_user), conn=Depends(db)):
+    """SOS over Wi-Fi or mobile data: the server texts every contact a live-location link.
+    The phone's own SMS may have failed (no SIM, SIM pulled out, no signal); this does not need it."""
+    return trips.sos(conn, user, trip_id=body.trip_id, lat=body.lat, lon=body.lon, accuracy=body.accuracy,
+                     at=_parse_time(body.at) if body.at else None, battery=body.battery, source=body.source,
+                     background=body.background, link_base=_link_base(request))
+
+
+@app.get("/t/{code}/data")
+def trip_page_data(code: str, conn=Depends(db)):
+    view = trips.public_view(conn, code)
+    if not view:
+        raise HTTPException(404, "not_found")
+    return view
+
+
+_TRIP_PAGE = (config.BASE_DIR / "app" / "templates" / "trip_page.html")
+
+
+@app.get("/t/{code}", response_class=HTMLResponse)
+def trip_page(code: str, conn=Depends(db)):
+    """The private page linked from alert SMS: last known location, time and battery, refreshed every 30 s."""
+    if not trips.public_view(conn, code):
+        raise HTTPException(404, "not_found")
+    return HTMLResponse(_TRIP_PAGE.read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                 "X-Robots-Tag": "noindex"})
 
 
 # ---- Web app: in a deployment the backend also serves the built app (mobile/dist) ----

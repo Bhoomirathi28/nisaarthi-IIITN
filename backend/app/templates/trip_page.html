@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>NISAARTHI · Live location</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root { --bg:#0f1226; --card:#1a1e3a; --text:#f3f1ea; --muted:#a9a8c0; --sos:#e5484d; --warn:#f5a524; --ok:#3fb57d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:14px 16px 10px; display:flex; align-items:center; gap:10px; }
+  .brand { font-weight:700; letter-spacing:.08em; font-size:14px; color:var(--muted); }
+  .banner { margin:0 12px; padding:14px 16px; border-radius:14px; background:var(--card); }
+  .banner h1 { margin:0 0 4px; font-size:20px; line-height:1.25; }
+  .banner p { margin:0; color:var(--muted); font-size:14px; }
+  .banner.sos { background:var(--sos); } .banner.sos p { color:#fff; }
+  .banner.silent, .banner.late { background:#3a2a0c; border:1px solid var(--warn); }
+  .banner.ok { border:1px solid var(--ok); }
+  #map { height:52vh; min-height:280px; margin:12px; border-radius:14px; }
+  .facts { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0 12px; }
+  .fact { background:var(--card); border-radius:12px; padding:10px 12px; }
+  .fact b { display:block; font-size:16px; } .fact span { font-size:12px; color:var(--muted); }
+  .actions { display:flex; gap:8px; margin:12px; flex-wrap:wrap; }
+  .btn { flex:1; min-width:140px; text-align:center; padding:14px; border-radius:12px; font-weight:700; text-decoration:none; color:#fff; background:#2d3263; }
+  .btn.red { background:var(--sos); }
+  footer { color:var(--muted); font-size:12px; padding:4px 16px 24px; }
+  .hi { display:block; font-size:.85em; opacity:.85; }
+</style>
+</head>
+<body>
+<header><span class="brand">NISAARTHI</span></header>
+<section id="banner" class="banner"><h1>Loading…</h1><p></p></section>
+<div id="map" hidden></div>
+<section class="facts" id="facts" hidden>
+  <div class="fact"><b id="f-seen">–</b><span>Location time · स्थान का समय</span></div>
+  <div class="fact"><b id="f-heard">–</b><span>Phone last online · फ़ोन आख़िरी बार ऑनलाइन</span></div>
+  <div class="fact"><b id="f-batt">–</b><span>Battery · बैटरी</span></div>
+  <div class="fact"><b id="f-due">–</b><span>Reach home by · घर पहुँचना था</span></div>
+</section>
+<div class="actions" id="actions" hidden>
+  <a class="btn red" href="tel:112">Call 112 · पुलिस</a>
+  <a class="btn" id="dir" target="_blank" rel="noopener">Directions · रास्ता</a>
+</div>
+<footer>This private link was sent to emergency contacts. It updates every 30 seconds and stops working 24 hours after the trip.<br>
+यह निजी लिंक आपातकालीन संपर्कों को भेजा गया है। हर 30 सेकंड में अपडेट होता है।</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const code = location.pathname.split("/").filter(Boolean).pop();
+let map, marker, circle, trail, destMarker, fitted = false;
+
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "–";
+function ago(iso, nowIso) {
+  if (!iso) return "";
+  const m = Math.max(0, Math.round((new Date(nowIso) - new Date(iso)) / 60000));
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
+}
+
+const TEXT = {
+  sos:     (n) => [`${n} sent an SOS`, `${n} ने SOS भेजा है`, "Call them now. If they don't answer, call 112 and share this location."],
+  silent:  (n) => [`${n}'s phone stopped responding`, `${n} का फ़ोन जवाब नहीं दे रहा`, "This is the last place the phone reported. Please call them."],
+  late:    (n) => [`${n} has not reached home yet`, `${n} अभी घर नहीं पहुँचे`, "They are past their reach-by time. Please call them."],
+  active:  (n) => [`${n} is on the way home`, `${n} घर के रास्ते पर हैं`, "Live location from their phone."],
+  ended:   (n) => [`${n}'s trip has ended`, `${n} की यात्रा समाप्त हुई`, "Location is no longer shared."],
+  arrived: (n) => [`${n} reached home safely`, `${n} सुरक्षित घर पहुँच गए`, "Location is no longer shared."],
+  expired: () => ["This link has expired", "यह लिंक समाप्त हो गया है", "Links stop working 24 hours after the trip."],
+};
+
+function render(d) {
+  const [en, hi, sub] = (TEXT[d.state] || TEXT.active)(d.name);
+  const b = document.getElementById("banner");
+  b.className = "banner " + ({ sos: "sos", silent: "silent", late: "late", arrived: "ok", ended: "ok" }[d.state] || "");
+  b.querySelector("h1").innerHTML = "";
+  b.querySelector("h1").append(en, Object.assign(document.createElement("span"), { className: "hi", textContent: hi }));
+  b.querySelector("p").textContent = sub;
+  const live = !["ended", "arrived", "expired"].includes(d.state);
+  document.getElementById("facts").hidden = !live;
+  document.getElementById("actions").hidden = !live;
+  document.getElementById("map").hidden = !live || !d.last;
+  if (!live) return false;
+
+  document.getElementById("f-seen").textContent = d.last ? `${fmtTime(d.last.at)} (${ago(d.last.at, d.now)})` : "Not known";
+  document.getElementById("f-heard").textContent = `${fmtTime(d.last_heard_at)} (${ago(d.last_heard_at, d.now)})`;
+  document.getElementById("f-batt").textContent = d.last && d.last.battery != null ? `${d.last.battery}%` : "–";
+  document.getElementById("f-due").textContent = d.reach_by ? fmtTime(d.reach_by) : "–";
+  if (!d.last) return true;
+
+  const ll = [d.last.lat, d.last.lon];
+  document.getElementById("dir").href = `https://www.google.com/maps/dir/?api=1&destination=${ll[0]},${ll[1]}`;
+  if (typeof L === "undefined") {  // map library blocked or offline: the Directions button still opens Google Maps
+    document.getElementById("map").hidden = true;
+    return true;
+  }
+  if (!map) {
+    map = L.map("map", { zoomControl: true }).setView(ll, 16);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(map);
+  }
+  trail = trail || L.polyline([], { color: "#8b8cf6", weight: 4, opacity: .8 }).addTo(map);
+  trail.setLatLngs(d.trail);
+  circle = circle || L.circle(ll, { radius: 30, color: "#e5484d", weight: 1, fillOpacity: .15 }).addTo(map);
+  circle.setLatLng(ll).setRadius(Math.max(15, d.last.accuracy || 30));
+  marker = marker || L.circleMarker(ll, { radius: 9, color: "#fff", weight: 3, fillColor: "#e5484d", fillOpacity: 1 }).addTo(map);
+  marker.setLatLng(ll);
+  if (d.destination && !destMarker) {
+    destMarker = L.circleMarker([d.destination.lat, d.destination.lon], { radius: 7, color: "#3fb57d", fillOpacity: .9 })
+      .addTo(map).bindTooltip(d.destination.name || "Home");
+  }
+  if (!fitted) {
+    const pts = [ll, ...(d.destination ? [[d.destination.lat, d.destination.lon]] : [])];
+    pts.length > 1 ? map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 }) : map.setView(ll, 16);
+    fitted = true;
+  }
+  return true;
+}
+
+async function refresh() {
+  try {
+    const r = await fetch(`/t/${encodeURIComponent(code)}/data`, { cache: "no-store" });
+    if (r.status === 404) { render({ state: "expired" }); return; }
+    const keep = render(await r.json());
+    if (keep) setTimeout(refresh, 30000);
+  } catch {
+    setTimeout(refresh, 30000);
+  }
+}
+refresh();
+</script>
+</body>
+</html>
