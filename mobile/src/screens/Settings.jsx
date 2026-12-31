@@ -26,18 +26,6 @@ export default function Settings({ lang, setLang, settings, setSettings, onBack,
         ))}
       </fieldset>
 
-      <fieldset className="segmented">
-        <legend className="field-label">{t("look")}</legend>
-        {[["nisaarthi", "look_nisaarthi"], ["classic", "look_classic"]].map(([id, key]) => (
-          <label key={id} className={(settings.theme || "nisaarthi") === id ? "on" : ""}>
-            <input type="radio" name="theme" checked={(settings.theme || "nisaarthi") === id}
-              onChange={() => setSettings({ ...settings, theme: id })} />
-            {t(key)}
-          </label>
-        ))}
-      </fieldset>
-      <p className="muted small">{t("look_hint")}</p>
-
       <div className="panel form">
         <label className="switch">
           <span>{t("shake_setting")}</span>

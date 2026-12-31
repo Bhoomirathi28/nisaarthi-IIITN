@@ -19,7 +19,7 @@ import { createSession, loadSession, syncSession } from "./lib/session";
 import { endTrip, stopBeacon, onShakeEvents, shakeAvailable, startTrip, status as shakeStatus } from "./lib/shakeSos";
 import { endServerTrip, ensureBeacon, loadServerTrip, startCheckins, startServerTrip, stopCheckins } from "./lib/serverTrip";
 
-const DEFAULT_SETTINGS = { server: "", shake: true, sirenAuto: true, sensitivity: "normal", relay: true, theme: "nisaarthi" };
+const DEFAULT_SETTINGS = { server: "", shake: true, sirenAuto: true, sensitivity: "normal", relay: true };
 const ARRIVED_M = 150; // shake protection ends when a re-plan finds the worker this close to home
 
 function metresBetween(a, b) {
@@ -116,12 +116,7 @@ export default function App() {
     document.documentElement.dir = RTL_LANGS.has(lang) ? "rtl" : "ltr";
   }, [lang]);
   const t = useCallback((k, v) => translate(lang, k, v), [lang, langLoaded]);
-  const ctx = useMemo(() => ({ lang, t, theme: settings.theme }), [lang, t, settings.theme]);
-
-  // Look: "nisaarthi" (night indigo with Madhubani art) or "classic" (plain; light or dark with the phone)
-  useEffect(() => {
-    document.documentElement.dataset.theme = settings.theme || "nisaarthi";
-  }, [settings.theme]);
+  const ctx = useMemo(() => ({ lang, t }), [lang, t]);
 
   const persist = (key, setter) => (value) => { setter(value); save(key, value); };
   const updateLang = persist("lang", setLang);

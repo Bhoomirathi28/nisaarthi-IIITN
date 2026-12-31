@@ -2,19 +2,7 @@ import { useT } from "../i18n";
 
 // The SOS button: a Madhubani sun with double-line rays and kachni hatching.
 export default function SunButton({ onPress }) {
-  const { t, theme } = useT();
-  if (theme === "classic") {
-    return (
-      <button className="sun" onClick={onPress} aria-label="SOS">
-        <svg viewBox="0 0 240 240" width="100%" height="100%" aria-hidden="true">
-          <circle cx="120" cy="120" r="112" fill="var(--sindoor)" opacity=".15" />
-          <circle cx="120" cy="120" r="96" fill="var(--sindoor)" />
-          <text x="120" y="136" textAnchor="middle" className="sun-text">SOS</text>
-        </svg>
-        <span className="visually-hidden">{t("sos_hint")}</span>
-      </button>
-    );
-  }
+  const { t } = useT();
   const rays = Array.from({ length: 16 }, (_, i) => i * 22.5);
   return (
     <button className="sun" onClick={onPress} aria-label="SOS">

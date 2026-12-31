@@ -15,7 +15,6 @@ import "@fontsource/noto-sans-gurmukhi/400.css";
 import "@fontsource/noto-sans-oriya/400.css";
 import "@fontsource/noto-nastaliq-urdu/400.css";
 import "./styles.css";
-import "./theme-classic.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")).render(<App />);
