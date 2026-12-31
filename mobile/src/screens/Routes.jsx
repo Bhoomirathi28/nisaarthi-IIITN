@@ -181,8 +181,41 @@ function ShakeCard({ shake, onEndTrip, onRefresh, onStart }) {
   );
 }
 
+// The server watches the trip, so contacts are alerted even if the SIM is pulled out,
+// the phone is broken or switched off.
+function SafetyNet({ serverTrip, background, online }) {
+  const { t } = useT();
+  const [copied, setCopied] = useState(false);
+  if (!serverTrip) {
+    return <section className="panel net-card off"><p className="small">{t(online ? "net_off" : "net_offline")}</p></section>;
+  }
+  const lateAt = serverTrip.reach_by
+    ? clock(new Date(new Date(serverTrip.reach_by).getTime() + (serverTrip.late_after_minutes || 15) * 60000).toISOString())
+    : null;
+  const share = async () => {
+    const text = t("net_share_text", { link: serverTrip.link });
+    try {
+      if (navigator.share) { await navigator.share({ text }); return; }
+      await navigator.clipboard.writeText(serverTrip.link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch { /* cancelled */ }
+  };
+  return (
+    <section className="panel net-card">
+      <p className="shake-title"><span className="shake-dot" aria-hidden="true" /> {t("net_on_title")}</p>
+      <ul className="net-list small">
+        {lateAt && <li>{t("net_late", { time: lateAt })}</li>}
+        <li>{background ? t("net_silent") : t("net_keep_open")}</li>
+        <li>{t("net_no_sim")}</li>
+      </ul>
+      <button className="btn btn-ghost" onClick={share}>{copied ? t("net_copied") : t("net_share")}</button>
+    </section>
+  );
+}
+
 // Phase 3: all routes ranked safest-feasible first. Tap a card to see why.
-export default function Routes({ plan, error, online, runPlan, onEdit, shake, shakeOn, onEndTrip, onRefreshShake, onStartShake }) {
+export default function Routes({ plan, error, online, runPlan, onEdit, shake, shakeOn, onEndTrip, onRefreshShake, onStartShake, serverTrip }) {
   const { t } = useT();
   const [sel, setSel] = useState(0);
   const [, tick] = useState(0);
@@ -223,6 +256,7 @@ export default function Routes({ plan, error, online, runPlan, onEdit, shake, sh
       {shake?.available && shakeOn && (
         <ShakeCard shake={shake} onEndTrip={onEndTrip} onRefresh={onRefreshShake} onStart={onStartShake} />
       )}
+      <SafetyNet serverTrip={serverTrip} background={!!shake?.running} online={online} />
       {!(shake?.available && shakeOn && shake.running) && (
         <div className="row-end"><button className="btn btn-ghost" onClick={onEndTrip}>{t("finish_trip")}</button></div>
       )}

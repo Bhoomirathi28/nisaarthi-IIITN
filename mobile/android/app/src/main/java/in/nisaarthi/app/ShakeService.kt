@@ -29,12 +29,20 @@ import android.os.Vibrator
 import android.telephony.SmsManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Instant
+import java.util.concurrent.Executors
 
 /**
  * Runs only during a trip. Listens for a deliberate shake even when the app is closed or the
  * screen is locked; on a shake it counts down (with Cancel), then sends the SOS SMS with the
  * location to every emergency contact, with no internet needed, and plays the siren.
+ *
+ * With a server trip it also checks in every 2 minutes (location, battery, SIM state) over Wi-Fi or
+ * mobile data, so the server can alert the contacts if the phone goes silent, and it sends every SOS
+ * over the internet as well as by SMS, so an SOS still gets out with no SIM in the phone.
+ * Shake detection can be off ("shake": false) while check-ins still run.
  *
  * Started and stopped by ShakeSosPlugin. Its settings are saved, so Android can restart it.
  */
@@ -49,6 +57,16 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
     private var wakeLock: PowerManager.WakeLock? = null
     private var lastFix: Location? = null
     private var secondsLeft = 0
+    private val net = Executors.newSingleThreadExecutor()
+    private val pending = JSONArray()        // check-in points not yet on the server (main thread only)
+    private var lastQueuedFix = 0L
+    private var shakeListening = false
+    private val checkinLoop = object : Runnable {
+        override fun run() {
+            checkIn()
+            handler.postDelayed(this, (config.optJSONObject("server")?.optLong("checkinEverySec", 120L) ?: 120L) * 1000L)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -74,12 +92,13 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
         startInForeground()
         if (!::detector.isInitialized) {
             detector = ShakeDetector(ShakeDetector.Sensitivity.from(config.optString("sensitivity"))) { onShake() }
-            listenForShakes()
             listenForLocation()
             scheduleTripEnd()
         } else {
             detector.sensitivity = ShakeDetector.Sensitivity.from(config.optString("sensitivity"))
         }
+        if (config.optBoolean("shake", true)) listenForShakes() else stopShakes()
+        startCheckins()
         running = true
         instance = this
         emit("trip", mapOf("running" to true))
@@ -89,7 +108,8 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
     override fun onDestroy() {
         running = false
         instance = null
-        (getSystemService(SENSOR_SERVICE) as SensorManager).unregisterListener(this)
+        stopShakes()
+        net.shutdown()
         runCatching { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(this) }
         handler.removeCallbacksAndMessages(null)
         siren.stop()
@@ -120,7 +140,16 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
 
     // ---- Shake ----
 
+    private fun stopShakes() {
+        if (!shakeListening) return
+        (getSystemService(SENSOR_SERVICE) as SensorManager).unregisterListener(this)
+        wakeLock?.let { if (it.isHeld) it.release() }
+        shakeListening = false
+    }
+
     private fun listenForShakes() {
+        if (shakeListening) return
+        shakeListening = true
         val sm = getSystemService(SENSOR_SERVICE) as SensorManager
         // A wake-up accelerometer keeps working with the screen off without holding the CPU awake.
         val wakeUp = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER, true)
@@ -198,6 +227,7 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
         sosState = SosState.IDLE
         handler.removeCallbacksAndMessages(null)
         scheduleTripEnd()
+        startCheckins()
         vibrate(null)
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_SOS)
         emit("sos", mapOf("state" to "cancelled"))
@@ -233,6 +263,7 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
         showSosNotification(title, actions)
         emit("sos", mapOf("state" to "sent", "sent" to sent, "failed" to failed,
             "lat" to fix?.latitude, "lon" to fix?.longitude, "siren" to siren.playing))
+        sosOnline(fix, sent, 0)
         // Ready for another SOS later; the "sent" notification stays until dismissed
         handler.postDelayed({ if (sosState == SosState.SENT) sosState = SosState.IDLE }, 60_000)
         scheduleTripEnd()
@@ -257,6 +288,64 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
             .setFullScreenIntent(openAppIntent(true), true)
         actions.forEach { (label, pi) -> b.addAction(0, label, pi) }
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_SOS, b.build())
+    }
+
+    // ---- Server: check-ins and SOS over the internet ----
+
+    private fun startCheckins() {
+        handler.removeCallbacks(checkinLoop)
+        if (config.optJSONObject("server") != null && config.optJSONObject("api") != null) handler.post(checkinLoop)
+    }
+
+    private fun checkIn() {
+        val api = config.optJSONObject("api") ?: return
+        val tripId = config.optJSONObject("server")?.optString("tripId")?.takeIf { it.isNotEmpty() } ?: return
+        lastFix?.let { fix ->
+            if (fix.time != lastQueuedFix) {
+                pending.put(ServerClient.point(this, fix))
+                lastQueuedFix = fix.time
+            }
+        }
+        while (pending.length() > 100) pending.remove(0)
+        val count = pending.length()
+        // An empty list still tells the server the phone is alive
+        val body = JSONObject().put("points", JSONArray(pending.toString())).put("background", true)
+        net.execute {
+            val res = ServerClient.post(api.optString("url"), api.optString("token"), "/trips/$tripId/checkins", body)
+            handler.post {
+                if (config.optJSONObject("server")?.optString("tripId") != tripId) return@post  // a newer trip
+                if (res.ok || res.permanent) repeat(count) { if (pending.length() > 0) pending.remove(0) }
+                val status = res.json?.optString("status")
+                if (res.ok && status == "ended" && sosState == SosState.IDLE) {
+                    endTrip(if (res.json?.optBoolean("arrived") == true) "arrived" else "server_ended")
+                }
+            }
+        }
+    }
+
+    /** Sends the SOS to the server, which texts the contacts. Retries every 15 s for 5 minutes. */
+    private fun sosOnline(fix: Location?, smsSent: Int, attempt: Int) {
+        val api = config.optJSONObject("api") ?: return
+        val body = JSONObject()
+            .put("trip_id", config.optJSONObject("server")?.optString("tripId"))
+            .put("source", "shake")
+            .put("sms_sent", smsSent)
+            .put("background", true)
+            .put("at", Instant.now().toString())
+            .put("battery", ServerClient.battery(this))
+        if (fix != null) body.put("lat", fix.latitude).put("lon", fix.longitude).put("accuracy", fix.accuracy.toDouble())
+        emit("sos", mapOf("internet" to if (attempt == 0) "sending" else "retrying"))
+        net.execute {
+            val res = ServerClient.post(api.optString("url"), api.optString("token"), "/sos", body)
+            handler.post {
+                when {
+                    res.ok -> emit("sos", mapOf("internet" to "sent",
+                        "internetSent" to if (res.json?.optBoolean("deduped") == true) 0 else res.json?.optInt("sent")))
+                    !res.permanent && attempt < 20 -> handler.postDelayed({ sosOnline(lastFix ?: fix, smsSent, attempt + 1) }, 15_000)
+                    else -> emit("sos", mapOf("internet" to "failed"))
+                }
+            }
+        }
     }
 
     // ---- Trip end ----

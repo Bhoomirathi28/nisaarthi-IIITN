@@ -342,6 +342,11 @@ input:focus { border-color: var(--haldi); outline: none; }
 /* Shake-for-SOS card on the routes page (Phase 4) */
 .shake-card { border-left: 3px solid var(--neem); }
 .shake-card.off { border-left-color: var(--ash); }
+.net-card { border-left: 3px solid var(--neem); }
+.net-card.off { border-left-color: var(--ash); }
+.net-list { margin: 6px 0 10px; padding-inline-start: 18px; }
+.net-list li { margin: 3px 0; }
+.sos-net { font-size: 14px; opacity: .9; margin: 4px 0 0; }
 .shake-title { margin: 0; font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .shake-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--neem); box-shadow: 0 0 0 3px rgba(111, 174, 123, 0.25); }
 .shake-fixes { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
