@@ -16,10 +16,10 @@ import RiderEyes from "./screens/RiderEyes";
 import FeedbackSheet from "./components/FeedbackSheet";
 import { flush as flushOutbox } from "./lib/outbox";
 import { createSession, loadSession, syncSession } from "./lib/session";
-import { endTrip, onShakeEvents, shakeAvailable, startTrip, status as shakeStatus } from "./lib/shakeSos";
-import { endServerTrip, loadServerTrip, startCheckins, startServerTrip, stopCheckins } from "./lib/serverTrip";
+import { endTrip, stopBeacon, onShakeEvents, shakeAvailable, startTrip, status as shakeStatus } from "./lib/shakeSos";
+import { endServerTrip, ensureBeacon, loadServerTrip, startCheckins, startServerTrip, stopCheckins } from "./lib/serverTrip";
 
-const DEFAULT_SETTINGS = { server: "", shake: true, sirenAuto: true, sensitivity: "normal" };
+const DEFAULT_SETTINGS = { server: "", shake: true, sirenAuto: true, sensitivity: "normal", relay: true };
 const ARRIVED_M = 150; // shake protection ends when a re-plan finds the worker this close to home
 
 function metresBetween(a, b) {
@@ -50,6 +50,7 @@ export default function App() {
   const [feedbackPlan, setFeedbackPlan] = useState(null); // trip being rated after End trip or arrival
   const [tripDone, setTripDone] = useState(false);         // this trip was ended or reached; ask for feedback once
   const [serverTrip, setServerTrip] = useState(null);      // the trip the server watches (check-ins, alerts)
+  const [beacon, setBeacon] = useState(null);              // Bluetooth SOS code, kept on the phone
 
   // Load everything saved on the phone
   useEffect(() => {
@@ -84,9 +85,10 @@ export default function App() {
     }
   }, [online]);
 
-  // Feedback and reports made offline go out once the account exists on the server and we're online
+  // Feedback and reports made offline go out once the account exists on the server and we're online.
+  // The Bluetooth SOS code is fetched then too, and kept for when there is no internet.
   useEffect(() => {
-    if (online && session && !session.pending) flushOutbox();
+    if (online && session && !session.pending) { flushOutbox(); ensureBeacon().then(setBeacon); }
   }, [online, session?.pending]);
 
   // In-app shake detector. While the native trip service runs, it handles shakes instead (no double SOS).
@@ -143,7 +145,8 @@ export default function App() {
   const startProtection = async (p, st = settings, srv = serverTrip) => {
     if (!shakeAvailable) return;
     if (!st.shake && !srv) { await stopProtection(); return; }
-    setShake(await startTrip({ contacts, settings: st, plan: p, serverTrip: srv, t: (k, v) => translate(lang, k, v) }));
+    setShake(await startTrip({ contacts, settings: st, plan: p, serverTrip: srv, beacon: beacon || (await ensureBeacon()),
+      t: (k, v) => translate(lang, k, v) }));
   };
   const stopProtection = async () => { await endTrip(); setShake(await shakeStatus()); };
   // End of a trip (button or arrival): stop protection, tell the server, and ask how it went
@@ -151,6 +154,7 @@ export default function App() {
     setTripDone(true);
     await stopProtection();
     await endServerTrip();
+    stopBeacon();
     setServerTrip(null);
     if (p) setFeedbackPlan(p);
   };
@@ -169,7 +173,7 @@ export default function App() {
   useEffect(() => {
     if (!shake.running) return;
     startProtection(plan, settings);
-  }, [settings.shake, settings.sensitivity, settings.sirenAuto]);
+  }, [settings.shake, settings.sensitivity, settings.sirenAuto, settings.relay]);
 
   // Build and send a plan request. Used for the first plan and every 2-minute re-plan.
   // Returns "ok", "invalid" (fix the trip first) or "failed" (network or server).

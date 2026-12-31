@@ -52,6 +52,7 @@ export const api = {
   tripStart: (body) => request("/trips", { method: "POST", body: JSON.stringify(body) }, 10000),
   tripCheckins: (id, points) => request(`/trips/${id}/checkins`, { method: "POST", body: JSON.stringify({ points }) }, 15000),
   tripEnd: (id) => request(`/trips/${id}/end`, { method: "POST" }, 10000),
+  beacon: () => request("/users/me/beacon", {}, 8000),
   sos: (body) => request("/sos", { method: "POST", body: JSON.stringify(body) }, 12000),
   communityNear: (lat, lon) => request(`/community/near?lat=${lat}&lon=${lon}`, {}, 10000),
   // Rider Eyes: one camera frame as multipart form data (the server keeps only the scores)

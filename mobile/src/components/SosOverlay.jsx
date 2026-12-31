@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { getLocation } from "../lib/native";
 import { call, sendSosSms, startSiren, stopSiren } from "../lib/sos";
-import { cancelSos, stopNativeSiren } from "../lib/shakeSos";
+import { cancelSos, shakeAvailable, startBeacon, stopNativeSiren } from "../lib/shakeSos";
+import { load } from "../lib/native";
 import { sendSosOnline } from "../lib/serverTrip";
 
 // How the SOS is going over the internet (works with no SIM): sending, sent, retrying, failed
@@ -39,6 +40,7 @@ function NativeSos({ contacts, native, onClose }) {
       {loc ? <p className="sos-loc">{loc.lat.toFixed(5)}, {loc.lon.toFixed(5)}</p>
            : native.sent != null && <p className="sos-msg">{t("sms_no_loc")}</p>}
       <NetStatus state={native.internet} sent={native.internetSent} />
+      {native.beacon && <p className="sos-net">{t("sos_ble_on")}</p>}
       <div className="sos-actions">
         <button className="btn btn-sos btn-big" onClick={() => call("112")}>{t("call112")}</button>
         <p className="sos-hint">{t("call112_no_sim")}</p>
@@ -69,6 +71,7 @@ function WebSos({ contacts, sirenAuto, onClose }) {
   const [loc, setLoc] = useState(null);
   const [siren, setSiren] = useState(false);
   const [net, setNet] = useState(null);
+  const [ble, setBle] = useState(false);
   const locRef = useRef(null);
 
   useEffect(() => {
@@ -94,6 +97,8 @@ function WebSos({ contacts, sirenAuto, onClose }) {
     if (contacts.length) sendSosSms(contacts, body());
     // Also over the internet: the server texts the contacts even if this phone has no SIM or no signal
     const l = locRef.current || (await getLocation());
+    // No SIM and no internet? Nearby NISAARTHI phones pick up a Bluetooth beacon and relay it (Android)
+    if (shakeAvailable) startBeacon(await load("beacon", null), l).then(setBle);
     sendSosOnline({ lat: l?.lat, lon: l?.lon, source: "button" },
       (state, res) => setNet({ state, sent: res?.deduped ? 0 : res?.sent }));
   }
@@ -117,6 +122,7 @@ function WebSos({ contacts, sirenAuto, onClose }) {
           {loc && <p className="sos-loc">{loc.lat.toFixed(5)}, {loc.lon.toFixed(5)}</p>}
           {!contacts.length && <p className="sos-msg">{t("no_contacts_sos")}</p>}
           <NetStatus state={net?.state} sent={net?.sent} />
+          {ble && <p className="sos-net">{t("sos_ble_on")}</p>}
           <div className="sos-actions">
             <button className="btn btn-sos btn-big" onClick={() => call("112")}>{t("call112")}</button>
         <p className="sos-hint">{t("call112_no_sim")}</p>

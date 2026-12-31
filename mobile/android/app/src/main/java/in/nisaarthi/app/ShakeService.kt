@@ -47,6 +47,9 @@ import java.util.concurrent.Executors
  * During a server trip it also watches the SIM card: if it is taken out (and stays out for 20 s, so a
  * loose tray doesn't count), it checks in at once with "sim": "absent" so the server texts the
  * contacts, then checks in every 30 s for the rest of the trip.
+ * Bluetooth (BleSos): after an SOS it broadcasts a beacon for 30 minutes, for a phone with no SIM and
+ * no internet; and during the trip it listens for other people's beacons and relays them to the
+ * server ("relay": false turns that off).
  * Shake detection can be off ("shake": false) while check-ins still run.
  *
  * Started and stopped by ShakeSosPlugin. Its settings are saved, so Android can restart it.
@@ -80,6 +83,20 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
     private var simGoneAt = 0L                 // when a SIM that was ready went absent
     private var simReported = false
     private var simReceiver: BroadcastReceiver? = null
+    private val relayedAt = HashMap<String, Long>()   // beacon code -> when we last relayed it
+    private val notifiedAt = HashMap<String, Long>()
+    private var beaconUntil = 0L
+    private val beaconRefresh = object : Runnable {
+        override fun run() {
+            if (System.currentTimeMillis() > beaconUntil) return
+            val code = config.optString("beacon")
+            if (code.isNotEmpty()) {
+                val on = BleSos.startBeacon(this@ShakeService, code, lastFix?.latitude, lastFix?.longitude)
+                emit("sos", mapOf("beacon" to on))
+            }
+            handler.postDelayed(this, 60_000)
+        }
+    }
     private val simWatch = object : Runnable {
         override fun run() {
             checkSim()
@@ -119,6 +136,11 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
         if (config.optBoolean("shake", true)) listenForShakes() else stopShakes()
         startCheckins()
         startSimWatch()
+        if (config.optBoolean("relay", true) && config.optJSONObject("api") != null) {
+            BleSos.startScan(this) { b, rssi -> onBeaconHeard(b, rssi) }
+        } else {
+            BleSos.stopScan(this)
+        }
         running = true
         instance = this
         emit("trip", mapOf("running" to true))
@@ -131,6 +153,8 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
         stopShakes()
         simReceiver?.let { runCatching { unregisterReceiver(it) } }
         simReceiver = null
+        BleSos.stopScan(this)
+        BleSos.stopBeacon(this)
         net.shutdown()
         runCatching { (getSystemService(LOCATION_SERVICE) as LocationManager).removeUpdates(this) }
         handler.removeCallbacksAndMessages(null)
@@ -287,6 +311,12 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
         emit("sos", mapOf("state" to "sent", "sent" to sent, "failed" to failed,
             "lat" to fix?.latitude, "lon" to fix?.longitude, "siren" to siren.playing))
         sosOnline(fix, sent, 0)
+        // For a phone with no SIM and no internet: nearby NISAARTHI phones pick this up and relay it
+        if (config.optString("beacon").isNotEmpty()) {
+            beaconUntil = System.currentTimeMillis() + BleSos.BEACON_MS
+            handler.removeCallbacks(beaconRefresh)
+            handler.post(beaconRefresh)
+        }
         // Ready for another SOS later; the "sent" notification stays until dismissed
         handler.postDelayed({ if (sosState == SosState.SENT) sosState = SosState.IDLE }, 60_000)
         scheduleTripEnd()
@@ -387,6 +417,35 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
         }
     }
 
+    /** Someone near us sent a Bluetooth SOS: pass it to the server and tell this phone's user. */
+    private fun onBeaconHeard(b: BeaconCodec.Beacon, rssi: Int) {
+        if (b.code.equals(config.optString("beacon"), ignoreCase = true)) return  // our own
+        val api = config.optJSONObject("api") ?: return
+        val now = System.currentTimeMillis()
+        if (now - (relayedAt[b.code] ?: 0L) < 120_000) return
+        relayedAt[b.code] = now
+        val body = JSONObject().put("code", b.code).put("rssi", rssi)
+        if (b.lat != null && b.lon != null) body.put("lat", b.lat).put("lon", b.lon)
+        lastFix?.let { body.put("relay_lat", it.latitude).put("relay_lon", it.longitude) }
+        net.execute {
+            val res = ServerClient.post(api.optString("url"), api.optString("token"), "/sos/relay", body)
+            if (!res.ok) handler.post { relayedAt.remove(b.code) }  // try again next time it is heard
+        }
+        if (now - (notifiedAt[b.code] ?: 0L) > 30 * 60_000L) {
+            notifiedAt[b.code] = now
+            val n = NotificationCompat.Builder(this, CHANNEL_SOS)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(text("relayTitle", "Someone nearby sent an SOS"))
+                .setContentText(text("relayText", "A NISAARTHI user near you needs help. Their contacts are being alerted. If it is safe, call 112."))
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setAutoCancel(true)
+                .addAction(0, text("call112", "Call 112"), dialIntent())
+                .build()
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_RELAY, n)
+        }
+    }
+
     /** Sends the SOS to the server, which texts the contacts. Retries every 15 s for 5 minutes. */
     private fun sosOnline(fix: Location?, smsSent: Int, attempt: Int) {
         val api = config.optJSONObject("api") ?: return
@@ -471,6 +530,7 @@ class ShakeService : Service(), SensorEventListener, LocationListener {
         private const val CHANNEL_SOS = "sos"
         private const val NOTIF_TRIP = 1
         private const val NOTIF_SOS = 2
+        private const val NOTIF_RELAY = 3
         private const val DEFAULT_TRIP_MS = 6 * 3600 * 1000L  // no deadline given: stop after 6 hours
         private const val SIM_POLL_MS = 10_000L
         private const val SIM_GRACE_MS = 20_000L   // a SIM that comes back within 20 s (loose tray) is not reported

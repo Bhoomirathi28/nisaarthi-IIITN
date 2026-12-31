@@ -23,7 +23,7 @@ export async function status() {
 export async function askPermissions() {
   if (!shakeAvailable) return null;
   try {
-    return await ShakeSos.requestPermissions({ permissions: ["location", "sms", "notifications"] });
+    return await ShakeSos.requestPermissions({ permissions: ["location", "sms", "notifications", "bluetooth"] });
   } catch {
     return null;
   }
@@ -34,7 +34,7 @@ export async function askPermissions() {
  * serverTrip: the trip on the server, if any. The service then checks in every 2 minutes with the app
  * closed (so a silent phone alerts the contacts) and sends an SOS over the internet as well as by SMS.
  */
-export async function startTrip({ contacts, settings, plan, t, serverTrip }) {
+export async function startTrip({ contacts, settings, plan, t, serverTrip, beacon }) {
   if (!shakeAvailable) return { available: false, running: false };
   const deadline = plan?.deadline ? new Date(plan.deadline).getTime() : null;
   const departure = plan?.departure ? new Date(plan.departure).getTime() : Date.now();
@@ -47,6 +47,8 @@ export async function startTrip({ contacts, settings, plan, t, serverTrip }) {
       noLocationMessage: t("sms_no_loc"),
       sensitivity: settings.sensitivity || "normal",
       shake: settings.shake !== false,
+      beacon: beacon || "",               // broadcast over Bluetooth after an SOS
+      relay: settings.relay !== false,    // listen for other people's Bluetooth SOS and pass it on
       // Server address and account, for an SOS over the internet (no SIM needed)
       api: getToken() && getApiBase() ? { url: getApiBase(), token: getToken() } : null,
       // The server trip, for check-ins every 2 minutes with the app closed
@@ -64,6 +66,8 @@ export async function startTrip({ contacts, settings, plan, t, serverTrip }) {
         sentFailed: t("sos_sms_failed"),
         stopSiren: t("siren_stop"),
         call112: t("call112"),
+        relayTitle: t("relay_title"),
+        relayText: t("relay_text"),
       },
     });
   } catch (e) {
@@ -75,6 +79,17 @@ export async function startTrip({ contacts, settings, plan, t, serverTrip }) {
 export async function endTrip() {
   if (shakeAvailable) await ShakeSos.stop().catch(() => {});
 }
+
+/** Bluetooth SOS beacon for an SOS pressed in the app (Android only). */
+export async function startBeacon(code, loc) {
+  if (!shakeAvailable || !code) return false;
+  try {
+    return (await ShakeSos.startBeacon({ code, lat: loc?.lat ?? null, lon: loc?.lon ?? null })).on;
+  } catch {
+    return false;
+  }
+}
+export const stopBeacon = () => shakeAvailable && ShakeSos.stopBeacon().catch(() => {});
 
 export const cancelSos = () => shakeAvailable && ShakeSos.cancelSos().catch(() => {});
 export const stopNativeSiren = () => shakeAvailable && ShakeSos.stopSiren().catch(() => {});

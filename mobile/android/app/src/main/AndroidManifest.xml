@@ -58,6 +58,12 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Sends the SOS SMS without opening the SMS app. Google Play allows this only for approved uses. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Bluetooth SOS beacon and nearby relay (no SIM, no internet) -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <!-- Opens the SOS screen over the lock screen (user must allow it once on Android 14+) -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
