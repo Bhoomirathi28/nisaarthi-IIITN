@@ -66,6 +66,18 @@ CREATE TABLE IF NOT EXISTS checkins (
   received_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS checkins_trip ON checkins(trip_id, at);
+CREATE TABLE IF NOT EXISTS beacons (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code TEXT NOT NULL UNIQUE,       -- 16 hex characters, broadcast over Bluetooth only during an SOS
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS relays (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  relayer_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS relays_by ON relays(relayer_id, at);
 CREATE TABLE IF NOT EXISTS contact_notices (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   phone TEXT NOT NULL,
@@ -152,6 +164,63 @@ def _text(conn, trip, kind, body):
 
 def _was_alerted(trip):
     return bool(trip["silent_alert_at"] or trip["late_alert_at"] or trip["sos_at"] or trip["sim_alert_at"])
+
+
+# ---- Bluetooth SOS: a phone with no SIM and no internet broadcasts its code; a nearby
+#      NISAARTHI phone with internet relays it here ----
+
+RELAY_WINDOW_MIN = 30     # one SMS per Bluetooth SOS; relays after that only update the location
+RELAY_PER_HOUR = 60       # per relaying phone, against abuse
+RELAY_ACCURACY_M = 50     # a relayer's own position is within Bluetooth range of the person
+
+
+def beacon_code(conn, user_id, now=None):
+    """The account's beacon code (made once). The phone keeps it, so it works with no internet later."""
+    row = conn.execute("SELECT code FROM beacons WHERE user_id = ?", (user_id,)).fetchone()
+    if row:
+        return row["code"]
+    code = secrets.token_hex(8)
+    conn.execute("INSERT INTO beacons (user_id, code, created_at) VALUES (?,?,?)",
+                 (user_id, code, _iso(now or datetime.now(timezone.utc))))
+    conn.commit()
+    return code
+
+
+def relay(conn, relayer, *, code, lat=None, lon=None, relay_lat=None, relay_lon=None, link_base="", now=None):
+    """A nearby phone heard a Bluetooth SOS. Returns only {"accepted": bool}: the relayer never learns
+    whose SOS it was."""
+    now = now or datetime.now(timezone.utc)
+    code = (code or "").lower()
+    since = _iso(now - timedelta(hours=1))
+    n = conn.execute("SELECT COUNT(*) FROM relays WHERE relayer_id = ? AND at >= ?", (relayer["id"], since)).fetchone()[0]
+    if n >= RELAY_PER_HOUR:
+        raise InvalidInput("relay_limit")
+    conn.execute("INSERT INTO relays (relayer_id, code, at) VALUES (?,?,?)", (relayer["id"], code, _iso(now)))
+    conn.commit()
+    row = conn.execute("SELECT user_id FROM beacons WHERE code = ?", (code,)).fetchone()
+    if not row or row["user_id"] == relayer["id"]:
+        return {"accepted": False}
+    owner = conn.execute("SELECT * FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+    from .users import _user_dict  # avoids a circular import at load time
+    user = _user_dict(conn, owner)
+    if not user["contacts"]:
+        return {"accepted": False}
+    # Where: the position in the beacon if it had one, else the relaying phone's (within Bluetooth range)
+    if lat is not None and lon is not None:
+        point = {"lat": lat, "lon": lon, "accuracy": None}
+    elif relay_lat is not None and relay_lon is not None:
+        point = {"lat": relay_lat, "lon": relay_lon, "accuracy": RELAY_ACCURACY_M}
+    else:
+        point = None
+    trip = active_trip(conn, user["id"])
+    recent = trip and trip["sos_at"] and now - _dt(trip["sos_at"]) < timedelta(minutes=RELAY_WINDOW_MIN)
+    if recent:  # contacts already know: just keep the location fresh
+        if point:
+            add_checkins(conn, trip, [{**point, "at": now}], now, check_arrival=False)
+        return {"accepted": True}
+    sos(conn, user, trip_id=trip["id"] if trip else None, source="bluetooth", link_base=link_base, now=now,
+        **({"lat": point["lat"], "lon": point["lon"], "accuracy": point["accuracy"]} if point else {}))
+    return {"accepted": True}
 
 
 # ---- Contacts are told once that they were added ----
@@ -299,7 +368,8 @@ def sos(conn, user, *, trip_id=None, lat=None, lon=None, accuracy=None, at=None,
     conn.commit()
     trip = _row(conn, trip["id"])
     where = f"Live location: {link(trip)}" if trip["last_lat"] is not None else f"Location not known yet: {link(trip)}"
-    res = _text(conn, trip, "sos", f"NISAARTHI SOS: {_first_name(trip['user_name'])} needs help ({_hhmm(now)}). "
+    via = " Their phone has no signal; a nearby phone passed this on over Bluetooth." if source == "bluetooth" else ""
+    res = _text(conn, trip, "sos", f"NISAARTHI SOS: {_first_name(trip['user_name'])} needs help ({_hhmm(now)}).{via} "
                                    f"{where} Call them now, or call 112.")
     return {"trip": summary(trip), "deduped": False, **res}
 

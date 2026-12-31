@@ -342,7 +342,7 @@ class SosIn(BaseModel):
     accuracy: Optional[float] = None
     at: Optional[str] = None
     battery: Optional[int] = Field(None, ge=0, le=100)
-    source: Literal["shake", "button", "app", "sim_removed"] = "app"
+    source: Literal["shake", "button", "app", "sim_removed", "bluetooth"] = "app"
     sms_sent: Optional[int] = None   # how many SMS the phone itself managed to send
     background: bool = False
 
@@ -399,6 +399,32 @@ def sos(body: SosIn, request: Request, user=Depends(current_user), conn=Depends(
     return trips.sos(conn, user, trip_id=body.trip_id, lat=body.lat, lon=body.lon, accuracy=body.accuracy,
                      at=_parse_time(body.at) if body.at else None, battery=body.battery, source=body.source,
                      background=body.background, link_base=_link_base(request))
+
+
+class RelayIn(BaseModel):
+    code: str = Field(..., pattern=r"^[0-9a-fA-F]{16}$")
+    lat: Optional[float] = Field(None, ge=-90, le=90)        # position inside the beacon, if it had one
+    lon: Optional[float] = Field(None, ge=-180, le=180)
+    relay_lat: Optional[float] = Field(None, ge=-90, le=90)  # the relaying phone's own position
+    relay_lon: Optional[float] = Field(None, ge=-180, le=180)
+    rssi: Optional[int] = None
+
+
+@app.get("/users/me/beacon")
+def my_beacon(user=Depends(current_user), conn=Depends(db)):
+    """The code this phone broadcasts over Bluetooth during an SOS. The phone keeps it for offline use."""
+    return {"code": trips.beacon_code(conn, user["id"])}
+
+
+@app.post("/sos/relay")
+def sos_relay(body: RelayIn, request: Request, user=Depends(current_user), conn=Depends(db)):
+    """A NISAARTHI phone heard a Bluetooth SOS from a phone with no SIM and no internet and passes it on.
+    The server texts that person's contacts. The relayer is never told whose SOS it was."""
+    try:
+        return trips.relay(conn, user, code=body.code, lat=body.lat, lon=body.lon, relay_lat=body.relay_lat,
+                           relay_lon=body.relay_lon, link_base=_link_base(request))
+    except trips.InvalidInput as e:
+        raise HTTPException(429, str(e))
 
 
 @app.get("/t/{code}/data")

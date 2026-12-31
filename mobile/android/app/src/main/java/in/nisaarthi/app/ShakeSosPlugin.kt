@@ -26,6 +26,8 @@ import com.getcapacitor.annotation.Permission
         Permission(alias = "location", strings = [Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION]),
         Permission(alias = "sms", strings = [Manifest.permission.SEND_SMS]),
         Permission(alias = "notifications", strings = [Manifest.permission.POST_NOTIFICATIONS]),
+        // Android 12+: Bluetooth SOS beacon and relaying other people's beacons
+        Permission(alias = "bluetooth", strings = [Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_ADVERTISE]),
     ]
 )
 class ShakeSosPlugin : Plugin() {
@@ -71,6 +73,20 @@ class ShakeSosPlugin : Plugin() {
 
     @PluginMethod
     fun status(call: PluginCall) = call.resolve(statusObject())
+
+    /** Bluetooth SOS beacon for an SOS started in the app (the trip service starts its own). */
+    @PluginMethod
+    fun startBeacon(call: PluginCall) {
+        val code = call.getString("code") ?: return call.reject("code is required", "no_code")
+        val on = BleSos.startBeacon(context, code, call.getDouble("lat"), call.getDouble("lon"))
+        call.resolve(JSObject().put("on", on))
+    }
+
+    @PluginMethod
+    fun stopBeacon(call: PluginCall) {
+        BleSos.stopBeacon(context)
+        call.resolve()
+    }
 
     @PluginMethod
     fun cancelSos(call: PluginCall) = sendAction(call, ShakeService.ACTION_CANCEL_SOS)
@@ -119,6 +135,9 @@ class ShakeSosPlugin : Plugin() {
             put("batteryUnrestricted", pm.isIgnoringBatteryOptimizations(context.packageName))
             put("sim", ServerClient.simState(context))      // ready | absent | other
             put("network", ServerClient.network(context))   // wifi | mobile | other | none
+            put("bluetoothAllowed", BleSos.canAdvertise(context) && BleSos.canScan(context))
+            put("beaconOn", BleSos.beaconOn)
+            put("relayOn", BleSos.scanOn)
         }
     }
 }

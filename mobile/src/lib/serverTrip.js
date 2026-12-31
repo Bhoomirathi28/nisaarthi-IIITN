@@ -19,6 +19,19 @@ let timer = null;
 
 export const loadServerTrip = () => load(KEY, null);
 
+/** The code this phone broadcasts over Bluetooth in an SOS. Fetched once and kept, so it works offline. */
+export async function ensureBeacon() {
+  const saved = await load("beacon", null);
+  if (saved || !getToken()) return saved;
+  try {
+    const { code } = await api.beacon();
+    await save("beacon", code);
+    return code;
+  } catch {
+    return null;
+  }
+}
+
 async function battery() {
   try {
     const b = await navigator.getBattery?.();

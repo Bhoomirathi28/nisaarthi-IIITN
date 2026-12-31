@@ -293,3 +293,48 @@ def test_new_contacts_are_told_once(client, auth):
                                                          {"name": "Meena", "phone": "9000000003"}]}, headers=auth)
     sent = texts("contact_added")
     assert [r["phone"] for r in sent] == ["+919123456789", "+919000000003"]  # Ravi is not told twice
+
+
+# ---- Bluetooth SOS relay ----
+
+def beacon(client, auth):
+    r = client.get("/users/me/beacon", headers=auth)
+    assert r.status_code == 200
+    return r.json()["code"]
+
+
+def test_beacon_code_is_stable(client, auth):
+    code = beacon(client, auth)
+    assert len(code) == 16 and int(code, 16) >= 0
+    assert beacon(client, auth) == code
+
+
+def test_relayed_sos_texts_contacts_once(client, auth):
+    code = beacon(client, auth)
+    helper = signup(client, phone="9000000011", contact="9000000012")
+    r = client.post("/sos/relay", json={"code": code, "relay_lat": 21.141, "relay_lon": 79.081, "rssi": -70}, headers=helper)
+    assert r.json() == {"accepted": True}
+    sent = texts("sos")
+    assert len(sent) == 1 and sent[0]["phone"] == "+919123456789" and "over Bluetooth" in sent[0]["body"]
+    # Heard again a minute later (or by another phone): location update, no second SMS
+    client.post("/sos/relay", json={"code": code, "lat": 21.142, "lon": 79.082}, headers=helper)
+    assert len(texts("sos")) == 1
+    t = client.get("/trips/active", headers=auth).json()["trip"]
+    d = client.get(f"/t/{t['link'].rsplit('/', 1)[1]}/data").json()
+    assert d["state"] == "sos" and d["last"]["lat"] == 21.142
+
+
+def test_relay_reveals_nothing_and_ignores_unknown_or_own_codes(client, auth):
+    code = beacon(client, auth)
+    assert client.post("/sos/relay", json={"code": "0123456789abcdef"}, headers=auth).json() == {"accepted": False}
+    assert client.post("/sos/relay", json={"code": code}, headers=auth).json() == {"accepted": False}  # own beacon
+    assert texts("sos") == []
+    assert client.post("/sos/relay", json={"code": "not-hex"}, headers=auth).status_code == 422
+    assert client.post("/sos/relay", json={"code": code}).status_code == 401
+
+
+def test_relay_rate_limit(client, auth, monkeypatch):
+    monkeypatch.setattr(trips, "RELAY_PER_HOUR", 2)
+    for _ in range(2):
+        client.post("/sos/relay", json={"code": "0123456789abcdef"}, headers=auth)
+    assert client.post("/sos/relay", json={"code": "0123456789abcdef"}, headers=auth).status_code == 429

@@ -1,3 +1,4 @@
+import { shakeAvailable } from "../lib/shakeSos";
 import { useState } from "react";
 import { LANGS, useT } from "../i18n";
 import { defaultApiBase } from "../api";
@@ -49,6 +50,16 @@ export default function Settings({ lang, setLang, settings, setSettings, onBack,
           <input type="checkbox" checked={settings.sirenAuto}
             onChange={(e) => setSettings({ ...settings, sirenAuto: e.target.checked })} />
         </label>
+        {shakeAvailable && (
+          <>
+            <label className="switch">
+              <span>{t("relay_setting")}</span>
+              <input type="checkbox" checked={settings.relay !== false}
+                onChange={(e) => setSettings({ ...settings, relay: e.target.checked })} />
+            </label>
+            <p className="muted small">{t("relay_setting_hint")}</p>
+          </>
+        )}
       </div>
 
       <div className="panel">
