@@ -1,5 +1,7 @@
 # NISAARTHI
 
+[![CI](https://github.com/Bhoomirathi28/nisaarthi-IIITN/actions/workflows/ci.yml/badge.svg)](https://github.com/Bhoomirathi28/nisaarthi-IIITN/actions/workflows/ci.yml)
+
 **A night-time decision engine for workers who travel home after late shifts.**
 
 > *"I finish work at 2:15 AM and need to reach home by 3:00 AM. What is the safest plan that still gets me there?"*
@@ -551,6 +553,8 @@ cd mobile/android
 
 - 94 backend tests: scoring engine, coverage, routes page, trips, users, key checks, street check, community feedback and Rider Eyes (`tests/test_community.py`), and server trips, the dead-man switch, SOS over the internet, the SIM-removal alert, the Bluetooth relay and the live-location page (`tests/test_trips.py`).
 - `ShakeDetectorTest.kt` covers shake detection and the SOS SMS text; `BeaconCodecTest.kt` covers the Bluetooth beacon format.
+- **CI** (`.github/workflows/ci.yml`) runs on every push and pull request: backend tests, the web build, and the Android build (Kotlin compile, unit tests, debug APK).
+- **Install the latest app without Android Studio**: open the repo's **Actions** tab, then the latest green **CI** run, then download **nisaarthi-debug-apk** under *Artifacts*. Unzip it and install the `.apk` on the phone (allow "install unknown apps").
 - Real-phone test checklist for SOS without a SIM (check-ins, SIM removal, Bluetooth relay): [`docs/PHONE_TESTS.md`](docs/PHONE_TESTS.md).
 - Real-phone testing is needed for the shake service on different Android brands.
 
